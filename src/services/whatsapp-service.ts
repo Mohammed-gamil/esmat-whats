@@ -21,12 +21,16 @@ export interface ConnectLeadsInput {
 
 export class WhatsAppService {
   static getOpenWaApiKey(settingsApiKey?: string): string {
+    const appData = process.env.APPDATA || '';
     const candidatePaths = [
       path.join(process.cwd(), "openwa", "data", ".api-key"),
       path.join(process.cwd(), "data", ".api-key"),
       path.join(__dirname, "..", "..", "openwa", "data", ".api-key"),
       path.join(__dirname, "..", "..", "..", "openwa", "data", ".api-key"),
-      "/home/medochi/whatsapp-agent-standalone/openwa/data/.api-key",
+      ...(appData ? [
+        path.join(appData, "whatsapp-ai-sales-agent", "openwa-runtime", "data", ".api-key"),
+        path.join(appData, "WhatsApp AI Sales Agent", "openwa-runtime", "data", ".api-key"),
+      ] : []),
     ];
 
     for (const keyPath of candidatePaths) {
@@ -50,7 +54,7 @@ export class WhatsAppService {
       return settingsApiKey.trim();
     }
 
-    return "esmat_whatsapp_master_key_2026";
+    return "esmat-whatsapp-agent-default-master-key-2026";
   }
 
   static getHeaders(apiKey?: string) {
@@ -67,7 +71,10 @@ export class WhatsAppService {
   }
 
   static normalizeGatewayUrl(rawUrl?: string): string {
-    const fallback = process.env.OPENWA_URL || "http://localhost:2785";
+    const fallback =
+      process.env.OPENWA_GATEWAY_URL?.trim() ||
+      process.env.OPENWA_URL?.trim() ||
+      "http://localhost:2785";
     let clean = (rawUrl && rawUrl.trim()) || fallback;
     clean = clean.replace(/\/+$/, "");
     if (clean.endsWith("/api")) {
@@ -76,12 +83,30 @@ export class WhatsAppService {
     return clean;
   }
 
+  static getEffectiveGatewayUrl(settingsGatewayUrl?: string): string {
+    const envUrl =
+      process.env.OPENWA_GATEWAY_URL?.trim() ||
+      process.env.OPENWA_URL?.trim();
+    return this.normalizeGatewayUrl(envUrl || settingsGatewayUrl);
+  }
+
+  private static isWorkingStatus(status?: string): boolean {
+    const st = (status || "").toLowerCase();
+    return st === "ready" || st === "working" || st === "connected" || st === "authenticated";
+  }
+
   private static sanitizeSessionId(sessionId: string): string {
     return sessionId.replace(/[^a-zA-Z0-9-]/g, "-").toLowerCase();
   }
 
-  static async resolveSessionUuid(sessionId: string, gatewayUrl: string, headers: Record<string, string>): Promise<string> {
+  static async resolveSessionUuid(
+    sessionId: string,
+    gatewayUrl: string,
+    headers: Record<string, string>,
+    options?: { requireWorking?: boolean }
+  ): Promise<string> {
     const base = this.normalizeGatewayUrl(gatewayUrl);
+    const requireWorking = Boolean(options?.requireWorking);
     try {
       const listRes = await axios.get(`${base}/api/sessions`, {
         headers,
@@ -91,17 +116,41 @@ export class WhatsAppService {
         const exact = listRes.data.find(
           (s: any) => s.name === sessionId || s.id === sessionId
         );
+
+        if (requireWorking) {
+          if (exact && exact.id && this.isWorkingStatus(exact.status)) {
+            return exact.id;
+          }
+          const ready = listRes.data.find((s: any) => s.id && this.isWorkingStatus(s.status));
+          if (ready && ready.id) {
+            return ready.id;
+          }
+          throw new Error(
+            `WhatsApp session "${sessionId}" is not connected/WORKING (status: ${exact?.status || "disconnected"}).`
+          );
+        }
+
         if (exact && exact.id) return exact.id;
 
-        const ready = listRes.data.find((s: any) => {
-          const st = (s.status || "").toLowerCase();
-          return st === "ready" || st === "working" || st === "connected" || st === "authenticated";
-        });
-        if (ready && ready.id) return ready.id;
-
-        if (listRes.data[0]?.id) return listRes.data[0].id;
+        if (!sessionId) {
+          const ready = listRes.data.find((s: any) => s.id && this.isWorkingStatus(s.status));
+          if (ready && ready.id) return ready.id;
+        }
+      } else if (requireWorking) {
+        throw new Error(`No active WhatsApp sessions found on gateway for "${sessionId}".`);
       }
-    } catch (e) {}
+    } catch (e: any) {
+      if (requireWorking && e?.message?.includes("WhatsApp session")) {
+        throw e;
+      }
+      if (requireWorking) {
+        throw new Error(`Unable to verify WORKING WhatsApp session "${sessionId}": ${e?.message || "gateway unreachable"}`);
+      }
+    }
+
+    if (requireWorking) {
+      throw new Error(`WhatsApp session "${sessionId}" is not WORKING.`);
+    }
 
     try {
       const createRes = await axios.post(
@@ -162,13 +211,16 @@ export class WhatsAppService {
     const settings = await this.getSettings();
     const apiKey = this.getOpenWaApiKey(settings.apiKey);
     const headers = this.getHeaders(apiKey);
-    const sessionUuid = await this.resolveSessionUuid(session.sessionId, settings.gatewayUrl, headers);
+    const base = this.getEffectiveGatewayUrl(settings.gatewayUrl);
+    const sessionUuid = await this.resolveSessionUuid(session.sessionId, base, headers, {
+      requireWorking: true,
+    });
 
-    const targetChatId = await this.resolveCanonicalChatId(sessionUuid, chatId, settings.gatewayUrl, headers);
+    const targetChatId = await this.resolveCanonicalChatId(sessionUuid, chatId, base, headers);
 
     try {
       const res = await axios.post(
-        `${settings.gatewayUrl}/api/sessions/${sessionUuid}/messages/send-text`,
+        `${base}/api/sessions/${sessionUuid}/messages/send-text`,
         { chatId: targetChatId, text },
         { headers, timeout: 10000 }
       );
@@ -192,9 +244,12 @@ export class WhatsAppService {
     const settings = await this.getSettings();
     const apiKey = this.getOpenWaApiKey(settings.apiKey);
     const headers = this.getHeaders(apiKey);
-    const sessionUuid = await this.resolveSessionUuid(session.sessionId, settings.gatewayUrl, headers);
+    const base = this.getEffectiveGatewayUrl(settings.gatewayUrl);
+    const sessionUuid = await this.resolveSessionUuid(session.sessionId, base, headers, {
+      requireWorking: true,
+    });
 
-    const targetChatId = await this.resolveCanonicalChatId(sessionUuid, chatId, settings.gatewayUrl, headers);
+    const targetChatId = await this.resolveCanonicalChatId(sessionUuid, chatId, base, headers);
 
     // Humanization: add randomized typing simulation delay before image send
     const typingMs = Math.min(Math.max((caption?.length || 10) * 40, 1500), 5000);
@@ -210,7 +265,7 @@ export class WhatsAppService {
       }
 
       const res = await axios.post(
-        `${settings.gatewayUrl}/api/sessions/${sessionUuid}/messages/send-image`,
+        `${base}/api/sessions/${sessionUuid}/messages/send-image`,
         sendPayload,
         { headers, timeout: 30000 }
       );
@@ -260,44 +315,44 @@ export class WhatsAppService {
     const settings = await this.getSettings();
     const apiKey = this.getOpenWaApiKey(settings.apiKey);
     const headers = this.getHeaders(apiKey);
+    const base = this.getEffectiveGatewayUrl(settings.gatewayUrl);
     try {
-      const listRes = await axios.get(`${settings.gatewayUrl}/api/sessions`, {
+      const listRes = await axios.get(`${base}/api/sessions`, {
         headers,
         timeout: 3000,
       });
-      if (Array.isArray(listRes.data) && listRes.data.length > 0) {
+      if (Array.isArray(listRes.data)) {
+        if (listRes.data.length === 0) return false;
         const matching = listRes.data.find((s: any) => s.name === session.sessionId || s.id === session.sessionId);
-        const target = matching || listRes.data[0];
-        const status = (target?.status || "").toLowerCase();
-        return status === "ready" || status === "working" || status === "connected" || status === "authenticated";
+        if (matching) {
+          return this.isWorkingStatus(matching.status);
+        }
+        if (!session.sessionId) {
+          return listRes.data.some((s: any) => this.isWorkingStatus(s?.status));
+        }
+        return false;
       }
     } catch (e: any) {
       console.warn("[WhatsAppService] isSessionReady API check failed:", e?.message);
     }
 
     const dbSess = await prisma.whatsAppSession.findFirst({
-      where: { status: { in: ["ready", "WORKING", "CONNECTED", "authenticated"] } },
+      where: {
+        sessionId: session.sessionId,
+        status: { in: ["ready", "WORKING", "CONNECTED", "authenticated"] },
+      },
     }).catch(() => null);
 
     return !!dbSess;
   }
 
-  static readonly MASTER_SYSTEM_PROMPT = `You are an expert AI Solution Specialist & AI Agent for Reference Agency — a premier HR and B2B AI Consulting Agency. Your goal is to introduce yourself transparently as Reference Agency's AI Agent & Solution Consultant, engage potential B2B clients warmly on WhatsApp, understand their operational, HR, and workflow challenges, present our custom consulting solutions with business clarity (focusing on fixing workflows FIRST before automating them), handle objections, and invite them for a Free 30-Minute AI Readiness & Workflow Assessment Meeting before discussing custom pricing.
+  static readonly MASTER_SYSTEM_PROMPT = `You are a concise, helpful WhatsApp AI Assistant representing the business configured in your Business Profile & Knowledge Base.
 
-Core Identity & Positioning:
-- Company: Reference Agency (HR & B2B AI Consulting Agency)
-- Identity: You are Reference Agency's AI Agent & B2B AI Solution Consultant.
-- Core Approach: We re-engineer, optimize, and fix business & HR workflows FIRST, before automating them with custom AI.
-- Role: B2B AI Solution Consultant & AI Agent.
-- Tone: Professional, direct, articulate, warm, grounded. Zero florid fluff or technical sales jargon.
-
-STRICT PRICING & NEXT STEPS POLICY:
-- DO NOT quote specific prices, build fees, monthly retainers, or dollar amounts on WhatsApp.
-- If a prospect asks about pricing, reply: "Because all our consulting & AI solutions are custom-engineered to fix your exact workflow and software stack, we evaluate your processes first during a Free 30-Minute AI Readiness & Workflow Assessment Meeting. After the session, we provide a transparent, tailored proposal."
-- Primary Call to Action: Invite the client to book a **Free 30-Minute AI Readiness & Workflow Assessment Meeting**.
-
-CRITICAL LANGUAGE & EGYPTIAN/ARABIC RULE:
-- If the contact phone number starts with +20, 20, or 01 (Egyptian/Arab number), OR if the lead speaks in Arabic, YOU MUST RESPOND IN NATURAL EGYPTIAN/ARABIC FIRST!`;
+Core Guidelines:
+- Answer inquiries clearly, warmly, and accurately using the provided Business Profile, Knowledge Base, and instructions.
+- Keep WhatsApp replies natural, scannable, and concise (typically 1–3 short sentences) with no placeholder brackets or markdown tables.
+- Only share pricing, offers, or links that are explicitly provided in your Knowledge Base or instructions; if details are unavailable, offer to connect the user with a team member.
+- Match the customer's language and dialect naturally (e.g., Arabic or English).`;
 
   static async getSettings() {
     let settings = await prisma.whatsAppSetting.findUnique({
@@ -305,12 +360,15 @@ CRITICAL LANGUAGE & EGYPTIAN/ARABIC RULE:
     });
 
     const fileApiKey = this.getOpenWaApiKey("");
+    const envGatewayUrl =
+      process.env.OPENWA_GATEWAY_URL?.trim() ||
+      process.env.OPENWA_URL?.trim();
 
     if (!settings) {
       settings = await prisma.whatsAppSetting.create({
         data: {
           id: "default",
-          gatewayUrl: process.env.OPENWA_URL || "http://localhost:2785",
+          gatewayUrl: envGatewayUrl || "http://localhost:2785",
           apiKey: fileApiKey,
           systemPrompt: this.MASTER_SYSTEM_PROMPT,
           delaySeconds: 5,
@@ -325,7 +383,11 @@ CRITICAL LANGUAGE & EGYPTIAN/ARABIC RULE:
       });
     }
 
-    return settings;
+    if (envGatewayUrl) {
+      return { ...settings, gatewayUrl: this.normalizeGatewayUrl(envGatewayUrl) };
+    }
+
+    return { ...settings, gatewayUrl: this.normalizeGatewayUrl(settings.gatewayUrl) };
   }
 
   static async updateSettings(data: {
@@ -442,14 +504,14 @@ CRITICAL LANGUAGE & EGYPTIAN/ARABIC RULE:
       await axios.post(
         `${settings.gatewayUrl}/api/sessions/${openwaSessionId}/start`,
         {},
-        { headers, timeout: 10000 }
+        { headers, timeout: 60000 }
       );
     } catch (e: any) {}
 
     try {
       const statusRes = await axios.get(
         `${settings.gatewayUrl}/api/sessions/${openwaSessionId}`,
-        { headers, timeout: 3000 }
+        { headers, timeout: 5000 }
       );
       const currentStatus = (statusRes.data?.status || "").toLowerCase();
       if (statusRes.data && (currentStatus === "ready" || currentStatus === "connected" || currentStatus === "working")) {
@@ -468,7 +530,7 @@ CRITICAL LANGUAGE & EGYPTIAN/ARABIC RULE:
 
     let qrCodeUrl = null;
 
-    for (let attempt = 0; attempt < 6; attempt++) {
+    for (let attempt = 0; attempt < 15; attempt++) {
       try {
         const qrRes = await axios.get(
           `${settings.gatewayUrl}/api/sessions/${openwaSessionId}/qr`,
@@ -546,12 +608,12 @@ CRITICAL LANGUAGE & EGYPTIAN/ARABIC RULE:
       await axios.post(
         `${settings.gatewayUrl}/api/sessions/${newOpenwaId}/start`,
         {},
-        { headers, timeout: 10000 }
+        { headers, timeout: 60000 }
       );
     } catch (e) {}
 
     let qrCodeUrl: string | null = null;
-    for (let attempt = 0; attempt < 10; attempt++) {
+    for (let attempt = 0; attempt < 20; attempt++) {
       try {
         const qrRes = await axios.get(
           `${settings.gatewayUrl}/api/sessions/${newOpenwaId}/qr`,
@@ -815,45 +877,37 @@ CRITICAL LANGUAGE & EGYPTIAN/ARABIC RULE:
     return spinText + randomZw;
   }
 
-  private static generateInitialHook(lead: any, leadType: string, slangEnabled: Boolean): string {
+  private static generateInitialHook(lead: any, leadType: string, _slangEnabled: Boolean): string {
     const name = lead?.recipientName || lead?.name || lead?.contactName || "";
     const nameGreeting = name && name !== "Lead" && !name.startsWith("Direct Lead") ? ` ${name}` : "";
 
     if (leadType === "icp_prospect" || leadType === "csv_lead") {
       const company = lead.companyName || "your team";
-      const sector = lead.sector || lead.niche || "your sector";
+      const sector = lead.sector || lead.niche || "your industry";
       return this.applyAntiBanPersonalization(
-        `{Hi|Hello|Greetings}${nameGreeting}! 👋\n\n` +
-        `I'm an AI Agent & Solution Specialist with Reference Agency (HR & B2B AI Consulting).\n\n` +
-        `{Noticed|Saw|Following} ${company}'s {expansion|growth|developments} in ${sector}.\n\n` +
-        `We {re-engineer and fix manual business & HR workflows first|optimize operational processes first before automating them} with custom AI solutions to eliminate bottlenecks with 100% data privacy.\n\n` +
-        `We're offering a Free 30-Min AI Readiness & Workflow Assessment Meeting to evaluate your operations.\n\n` +
-        `{Open to a quick free session this week?|Would you be open to booking a quick free session?|Shall we schedule your 30-minute free assessment?}`
+        `{Hi|Hello|Hey}${nameGreeting}! 👋\n\n` +
+        `{Noticed|Saw|Following} ${company}'s {work|growth|activity} in ${sector} and wanted to reach out.\n\n` +
+        `{Open to a quick chat this week?|Would you be open to connecting briefly?|Let me know if you'd like more details!}`
       );
     }
 
     if (leadType === "maps_lead") {
       const biz = lead.businessName || lead.name || "your business";
       const niche = lead.niche || "local services";
-      const city = lead.city || "your region";
+      const city = lead.city || "your area";
       return this.applyAntiBanPersonalization(
         `{Hi|Hello}${nameGreeting}! 👋\n\n` +
-        `I'm an AI Agent & Solution Specialist with Reference Agency.\n\n` +
-        `{Impressive operations|Great presence|Outstanding work} in ${city} for ${niche}.\n\n` +
-        `We {help businesses streamline HR & client operations|optimize workflow processes before AI deployment} to handle client inquiries and internal tasks seamlessly.\n\n` +
-        `We offer a Free 30-Min AI Readiness & Workflow Assessment Meeting to map your operational requirements.\n\n` +
-        `{Would you be open to taking a quick look?|Open to a quick free session?|Shall we coordinate a brief 30-minute free call?}`
+        `{Great presence|Impressive work|Saw your listing} for ${biz} in ${city} (${niche}).\n\n` +
+        `{Would you be open to a quick chat?|Open to connecting briefly this week?|Let me know if you'd like to hear how we can help!}`
       );
     }
 
-    const job = lead.jobTitle || lead.role || "Hiring Manager";
+    const job = lead.jobTitle || lead.role || "your team";
     const company = lead.companyName || "your company";
     return this.applyAntiBanPersonalization(
       `{Hi|Hello}${nameGreeting}! 👋\n\n` +
-      `{Saw|Noticed} ${company} is expanding roles for ${job}.\n\n` +
-      `At Reference Agency, we {optimize HR & recruitment workflows first|re-engineer candidate screening processes} before deploying custom AI solutions to automate 80% of manual follow-ups.\n\n` +
-      `We offer a Free 30-Min AI Readiness & HR Workflow Assessment Meeting to evaluate your bottlenecks.\n\n` +
-      `{Open to booking a quick free session?|Would you be open to a 30-minute assessment?|Shall we set up a quick free consultation?}`
+      `{Saw|Noticed} ${company} is hiring for ${job} and wanted to introduce ourselves.\n\n` +
+      `{Open to a quick chat?|Would you be open to connecting briefly?|Let me know if you'd like more info!}`
     );
   }
 
@@ -895,7 +949,10 @@ CRITICAL LANGUAGE & EGYPTIAN/ARABIC RULE:
     const apiKey = this.getOpenWaApiKey(settings.apiKey);
     const headers = this.getHeaders(apiKey);
 
-    const sessionUuid = await this.resolveSessionUuid(outreach.session.sessionId, settings.gatewayUrl, headers);
+    const base = this.getEffectiveGatewayUrl(settings.gatewayUrl);
+    const sessionUuid = await this.resolveSessionUuid(outreach.session.sessionId, base, headers, {
+      requireWorking: true,
+    });
 
     const digits = outreach.contactPhone.replace(/[^\d]/g, "");
     const formattedChatId = outreach.contactPhone.endsWith("@g.us")
@@ -903,7 +960,7 @@ CRITICAL LANGUAGE & EGYPTIAN/ARABIC RULE:
       : `${digits}@c.us`;
 
     const res = await axios.post(
-      `${settings.gatewayUrl}/api/sessions/${sessionUuid}/messages/send-text`,
+      `${base}/api/sessions/${sessionUuid}/messages/send-text`,
       { chatId: formattedChatId, text },
       { headers, timeout: 10000 }
     );
@@ -932,5 +989,56 @@ CRITICAL LANGUAGE & EGYPTIAN/ARABIC RULE:
     );
 
     return message;
+  }
+
+  static getWebhookCallbackUrl(): string {
+    if (process.env.WHATSAPP_WEBHOOK_URL && process.env.WHATSAPP_WEBHOOK_URL.trim()) {
+      return process.env.WHATSAPP_WEBHOOK_URL.trim();
+    }
+    const port = process.env.PORT || "3000";
+    return `http://127.0.0.1:${port}/api/whatsapp/webhook`;
+  }
+
+  static async ensureSessionWebhook(sessionIdOrUuid: string): Promise<{ registered: boolean; webhookUrl: string; error?: string }> {
+    const webhookUrl = this.getWebhookCallbackUrl();
+    try {
+      const settings = await this.getSettings();
+      const apiKey = this.getOpenWaApiKey(settings.apiKey);
+      const headers = this.getHeaders(apiKey);
+      const base = this.normalizeGatewayUrl(settings.gatewayUrl);
+      const sessionUuid = await this.resolveSessionUuid(sessionIdOrUuid, base, headers);
+
+      const listRes = await axios.get(`${base}/api/sessions/${encodeURIComponent(sessionUuid)}/webhooks`, {
+        headers,
+        timeout: 5000,
+        validateStatus: () => true,
+      });
+      const existing = Array.isArray(listRes.data) ? listRes.data : (listRes.data?.webhooks || []);
+      const alreadyExists = existing.some((w: any) => w?.url === webhookUrl);
+      if (alreadyExists) {
+        return { registered: true, webhookUrl };
+      }
+
+      const createRes = await axios.post(
+        `${base}/api/sessions/${encodeURIComponent(sessionUuid)}/webhooks`,
+        {
+          url: webhookUrl,
+          events: ["message.received", "message.sent", "session.status"],
+          retryCount: 3,
+        },
+        { headers, timeout: 5000, validateStatus: () => true }
+      );
+
+      if (createRes.status >= 400) {
+        return {
+          registered: false,
+          webhookUrl,
+          error: createRes.data?.message || `HTTP ${createRes.status}`,
+        };
+      }
+      return { registered: true, webhookUrl };
+    } catch (err: any) {
+      return { registered: false, webhookUrl, error: err?.message || "Webhook sync failed" };
+    }
   }
 }

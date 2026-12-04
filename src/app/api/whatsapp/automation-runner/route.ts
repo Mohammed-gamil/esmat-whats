@@ -1,12 +1,75 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { CsvAutomationRunner } from '@/services/csv-automation-runner';
+import { requireValidLicense } from '@/lib/license/guard';
+import { DelaySettings } from '@/types/automation';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+function escapeCsvCell(value: unknown): string {
+  const str = String(value ?? '');
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function buildMergedDelaySettings(body: any): DelaySettings | undefined {
+  const base = body.delaySettings && typeof body.delaySettings === 'object' ? { ...body.delaySettings } : {};
+  const minDelay = body.minDelaySeconds ?? body.minDelay ?? base.minDelaySeconds;
+  const maxDelay = body.maxDelaySeconds ?? body.maxDelay ?? base.maxDelaySeconds;
+  const batchPauseEvery = body.batchPauseEvery ?? base.batchPauseEvery;
+  const batchPauseMinutes = body.batchPauseMinutes ?? base.batchPauseMinutes;
+
+  const hasOverrides =
+    Object.keys(base).length > 0 ||
+    minDelay !== undefined ||
+    maxDelay !== undefined ||
+    batchPauseEvery !== undefined ||
+    batchPauseMinutes !== undefined;
+
+  if (!hasOverrides) return undefined;
+
+  return {
+    delaySeconds: Number(base.delaySeconds ?? minDelay ?? 30),
+    delayMinutes: base.delayMinutes !== undefined ? Number(base.delayMinutes) : undefined,
+    customSeconds: base.customSeconds !== undefined ? Number(base.customSeconds) : undefined,
+    minDelaySeconds: minDelay !== undefined ? Number(minDelay) : undefined,
+    maxDelaySeconds: maxDelay !== undefined ? Number(maxDelay) : undefined,
+    batchPauseEvery: batchPauseEvery !== undefined ? Number(batchPauseEvery) : undefined,
+    batchPauseMinutes: batchPauseMinutes !== undefined ? Number(batchPauseMinutes) : undefined,
+  };
+}
+
+export async function GET(req: NextRequest) {
   try {
     const runner = CsvAutomationRunner.getInstance();
     const data = await runner.getState();
+
+    const format = (req.nextUrl.searchParams.get('format') || 'json').toLowerCase();
+    if (format === 'csv') {
+      const header = 'recipient,status,variation,sentAt,messageId,errorCode,error,messagePreview';
+      const rows = (data.state.queue || []).map((item) =>
+        [
+          escapeCsvCell(item.recipientContact),
+          escapeCsvCell(item.status),
+          escapeCsvCell(item.assignedVariation?.title || ''),
+          escapeCsvCell(item.sentAt || ''),
+          escapeCsvCell(item.messageId || ''),
+          escapeCsvCell(item.errorCode || ''),
+          escapeCsvCell(item.error || ''),
+          escapeCsvCell((item.resolvedMessage || '').slice(0, 160)),
+        ].join(',')
+      );
+      const csv = [header, ...rows].join('\r\n');
+      return new NextResponse(csv, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="campaign-delivery-report.csv"',
+        },
+      });
+    }
+
     return NextResponse.json({ success: true, ...data });
   } catch (error: any) {
     return NextResponse.json(
@@ -18,9 +81,21 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json().catch(() => ({}));
-    const { action, queue, delaySettings, defaultCountryCode, simulateTyping, recipientId } = body;
+    const lic = await requireValidLicense();
+    if (!lic.valid) return lic.response;
 
+    const body = await req.json().catch(() => ({}));
+    const {
+      action,
+      queue,
+      defaultCountryCode,
+      simulateTyping,
+      recipientId,
+      sessionId,
+      scheduledAt,
+    } = body;
+
+    const mergedDelaySettings = buildMergedDelaySettings(body);
     const runner = CsvAutomationRunner.getInstance();
 
     if (action === 'start') {
@@ -32,9 +107,13 @@ export async function POST(req: NextRequest) {
       }
       const state = await runner.start(
         queue,
-        delaySettings,
+        mergedDelaySettings,
         defaultCountryCode || '20',
-        simulateTyping !== false
+        simulateTyping !== false,
+        {
+          sessionId: sessionId ? String(sessionId).trim() : undefined,
+          scheduledAt: scheduledAt ? String(scheduledAt).trim() : undefined,
+        }
       );
       return NextResponse.json({ success: true, state });
     }
@@ -55,7 +134,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'retry-failed') {
-      const state = await runner.retryFailed(delaySettings);
+      const state = await runner.retryFailed(mergedDelaySettings);
       return NextResponse.json({ success: true, state });
     }
 

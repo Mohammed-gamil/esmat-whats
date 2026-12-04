@@ -3,15 +3,15 @@ import { MessageTurn, LeadProfileContext } from "./types";
 import { LeadDossierGenerator } from "./lead-dossier-generator";
 
 export class ConversationMemory {
-  static async getHistory(outreachId: string, limit: number = 15): Promise<MessageTurn[]> {
+  static async getHistory(outreachId: string, limit: number = 12): Promise<MessageTurn[]> {
     try {
       const messages = await prisma.whatsAppMessage.findMany({
         where: { outreachId },
-        orderBy: { createdAt: "asc" },
+        orderBy: { createdAt: "desc" },
         take: limit,
       });
 
-      return messages.map((m) => ({
+      return messages.reverse().map((m) => ({
         role: m.direction === "inbound" ? "user" : "assistant",
         content: m.body,
         senderJid: m.senderJid,

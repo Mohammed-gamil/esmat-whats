@@ -1,428 +1,510 @@
-import axios from "axios";
 import { prisma } from "@/lib/prisma";
+import { decryptSecret } from "@/lib/crypto-vault";
+import { addToDnc } from "@/lib/dnc-store";
+import { LlmClient, LlmConfig, LlmMessage, LlmProviderId } from "@/lib/llm-client";
 import { ConversationMemory } from "./conversation-memory";
-import { CalendarBookingService } from "@/services/calendar-booking-service";
-import { WhatsAppService } from "@/services/whatsapp-service";
-import { AiAgentDecision } from "./types";
+import { AiAgentDecision, LeadProfileContext } from "./types";
 
-interface KnowledgeBaseItem {
-  sectorMatch: RegExp;
-  responseAr: string;
-  responseEn: string;
+export interface FaqRule {
+  id?: string;
+  keywords: string[];
+  reply: string;
+  enabled?: boolean;
+  attachmentUrl?: string;
 }
 
-const KNOWLEDGE_BASE: KnowledgeBaseItem[] = [
-  {
-    sectorMatch: /logistics|transport|shipping|fleet|delivery|لوجستيك|لوجستيات|شحن|أسطول|توصيل|نقل/i,
-    responseAr:
-      "أهلاً بك! بالنسبة لشركات اللوجستيات والشحن، منصتنا تساعد في أتمتة تنسيق السائقين، تتبع الطلبات عبر الواتساب، وتوفير 80% من الهدر الإداري في إدارة الأسطول الميداني. هل تحب نحدد مكالمة توضيحية لمدة 15 دقيقة؟",
-    responseEn:
-      "Logistics operations thrive on efficiency! We automate field dispatching, driver coordination, and order updates via WhatsApp—cutting administrative overhead by 80%. Would a quick 15-min call this week work for your team?",
-  },
-  {
-    sectorMatch: /contracting|construction|engineering|building|مقاولات|إنشاءات|هندسة|بناء|مباني/i,
-    responseAr:
-      "حلولنا لشركات المقاولات تتمحور حول إدارة الفنيين والعمالة الميدانية، وتوثيق استلام المواقع، ومتابعة مقاولي الباطن عبر الواتساب. هل يناسبك موعد 15 دقيقة هذا الأسبوع لعرض توضيحي؟",
-    responseEn:
-      "For contracting firms, we streamline field labor coordination, sub-contractor updates, and job site logs right inside WhatsApp. Would a 15-minute demo fit your schedule?",
-  },
-  {
-    sectorMatch: /retail|fmcg|distribution|wholesale|trade|تجزئة|توزيع|جملة|استيراد|تجارة|سلع/i,
-    responseAr:
-      "أهلاً بك! لقطاع التجزئة والتوزيع، نوفر أتمتة لإعادة الطلب، متابعة مندوبي المبيعات، ومزامنة بيانات العملاء تلقائياً عبر الواتساب. هل نحدد 15 دقيقة هذا الأسبوع لعرض إمكانيات النظام؟",
-    responseEn:
-      "For retail & distribution, our suite automates store replenishment, sales rep tracking, and CRM syncing over WhatsApp. How does a quick 15-minute demo sound?",
-  },
-  {
-    sectorMatch: /manufacturing|factory|production|plant|تصنيع|إنتاج|مصنع|صناعة/i,
-    responseAr:
-      "أهلاً بك! للمصانع والمنشآت الإنتاجية، نساعد في ربط خطوط الإنتاج والطلبات ومتابعة الصيانة الميدانية تلقائياً. هل يناسبك مكالمة 15 دقيقة للاستكشاف؟",
-    responseEn:
-      "For manufacturing operations, we eliminate paper logs and automate production/maintenance updates over WhatsApp. Would a 15-min call work for you?",
-  },
-  {
-    sectorMatch: /health|clinic|hospital|medical|عيادة|مستشفى|طبي|مركز طبي|صحة/i,
-    responseAr:
-      "أهلاً بك! للمراكز الطبية والعيادات، نوفر تأكيد المواعيد التلقائي، متابعة المرضى، وتقليل نسبة الإلغاء عبر الواتساب. هل تحب نحدد 15 دقيقة لاستعراض التفاصيل؟",
-    responseEn:
-      "For healthcare & clinics, we automate appointment confirmations and patient follow-ups via WhatsApp to slash no-show rates. Would a 15-min demo suit you?",
-  },
-  {
-    sectorMatch: /restaurant|food|f&b|cafe|catering|مطعم|أغذية|مشروبات|كافيه|إعاشة/i,
-    responseAr:
-      "أهلاً بك! لقطاع المطاعم والأغذية، نساعد في أتمتة توريد المواد الخام، تنسيق الفروع، وإدارة العمالة الميدانية. هل نحدد مكالمة 15 دقيقة للتفاصيل؟",
-    responseEn:
-      "For F&B & restaurant chains, we streamline branch supply coordination and staff dispatch via WhatsApp. Would a 15-min demo work for you?",
-  },
-];
-
-const GREETING_REGEX_AR = /حبيبي|حبيب|يا غالي|رد|سلام|مرحبا|أهلا|اهلاً|مساء الخير|صباح الخير|استفسار|ممكن/i;
-const GREETING_REGEX_EN = /^hi\b|^hello\b|^hey\b|good morning|good afternoon|good evening|anybody there|anyone/i;
-
-const BROCHURE_PDF_URL = process.env.BROCHURE_PDF_URL || "";
-
-function calcScoreDelta(body: string): number {
-  let delta = 0;
-  if (/price|cost|pricing|how much|rate|plan|سعر|تكلفة|بكام|أسعار/i.test(body)) delta += 30;
-  if (/demo|call|meeting|book|schedule|\binterested\b|مكالمة|مواعيد|موافق|تم|عرض/i.test(body)) delta += 40;
-  if (/yes|sure|sounds good|نعم|تمام|موافق|صح/i.test(body)) delta += 20;
-  if (/logistics|transport|manufacturing|retail|contracting|health|لوجستيك|تصنيع|مقاولات|تجزئة/i.test(body)) delta += 10;
-  return Math.min(delta, 50);
+export interface AutoReplyRuntimeConfig {
+  llmProvider: LlmProviderId;
+  llmApiKey: string;
+  llmModel: string;
+  llmBaseUrl: string;
+  llmTemperature: number;
+  llmMaxTokens: number;
+  llmFallbackProvider: string;
+  llmFallbackModel: string;
+  llmFallbackApiKey: string;
+  llmCustomPrompt: string;
+  systemPrompt: string;
+  businessName: string;
+  businessDescription: string;
+  businessKnowledgeBase: string;
+  aiTone: string;
+  aiLanguage: string;
+  maxHistoryTurns: number;
+  activeHoursEnabled: boolean;
+  activeHoursStart: string;
+  activeHoursEnd: string;
+  outsideHoursMessage: string;
+  faqRulesJson: string;
+  handoverKeywords: string;
 }
 
-function isArabic(text: string): boolean {
+const TONE_MAP: Record<string, string> = {
+  friendly_professional: "Warm, concise, helpful, and professional.",
+  casual_egyptian: "Natural, friendly Egyptian conversational style without slang overload.",
+  formal_executive: "Formal, crisp, executive B2B communication.",
+  sales_closer: "Persuasive, benefit-driven, always guiding toward booking or buying.",
+  support_specialist: "Patient, clear, step-by-step customer support specialist.",
+};
+
+export function isArabicText(text: string): boolean {
   return /[\u0600-\u06FF]/.test(text);
 }
 
-function reflectAndSanitizeResponse(
-  rawText: string,
-  arabicInput: boolean,
-  pastAssistantTurns: string[]
-): string {
-  let cleaned = rawText
+export function isWithinActiveHours(
+  startHHMM: string,
+  endHHMM: string,
+  now: Date = new Date()
+): boolean {
+  const parseMins = (hhmm: string): number | null => {
+    const m = /^(\d{1,2}):(\d{2})$/.exec((hhmm || "").trim());
+    if (!m) return null;
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+    return h * 60 + min;
+  };
+  const start = parseMins(startHHMM);
+  const end = parseMins(endHHMM);
+  if (start === null || end === null) return true;
+  const cur = now.getHours() * 60 + now.getMinutes();
+  if (start <= end) {
+    return cur >= start && cur <= end;
+  }
+  // Overnight window (e.g. 20:00 -> 04:00)
+  return cur >= start || cur <= end;
+}
+
+export function matchFaqRule(incomingBody: string, faqRulesJson: string): FaqRule | null {
+  if (!faqRulesJson || !incomingBody.trim()) return null;
+  let rules: FaqRule[];
+  try {
+    const parsed = JSON.parse(faqRulesJson);
+    if (!Array.isArray(parsed)) return null;
+    rules = parsed;
+  } catch {
+    return null;
+  }
+
+  const normalized = incomingBody.toLowerCase().trim();
+  for (const rule of rules) {
+    if (rule.enabled === false || !rule.reply?.trim() || !Array.isArray(rule.keywords)) continue;
+    const matched = rule.keywords.some((kw) => {
+      const cleanKw = String(kw || "").toLowerCase().trim();
+      return cleanKw.length >= 2 && normalized.includes(cleanKw);
+    });
+    if (matched) return rule;
+  }
+  return null;
+}
+
+export function matchHandoverKeyword(incomingBody: string, handoverKeywordsCsv: string): boolean {
+  if (!handoverKeywordsCsv?.trim() || !incomingBody.trim()) return false;
+  const normalized = incomingBody.toLowerCase();
+  return handoverKeywordsCsv
+    .split(",")
+    .map((k) => k.trim().toLowerCase())
+    .filter((k) => k.length >= 2)
+    .some((kw) => normalized.includes(kw));
+}
+
+function calcScoreDelta(body: string): number {
+  let delta = 0;
+  if (/price|cost|pricing|how much|rate|plan|سعر|تكلفة|بكام|أسعار/i.test(body)) delta += 25;
+  if (/demo|call|meeting|book|schedule|order|buy|\binterested\b|مكالمة|مواعيد|موافق|تم|عرض|طلب|شراء/i.test(body)) delta += 35;
+  if (/yes|sure|sounds good|نعم|تمام|صح/i.test(body)) delta += 15;
+  return Math.min(delta, 50);
+}
+
+function extractAttachmentUrl(rawText: string): { text: string; attachmentUrl?: string } {
+  const match = /\[ATTACHMENT:\s*(https?:\/\/[^\s\]]+)\s*\]/i.exec(rawText);
+  if (!match) return { text: rawText };
+  return {
+    text: rawText.replace(match[0], "").trim(),
+    attachmentUrl: match[1].trim(),
+  };
+}
+
+function sanitizeReply(rawText: string): string {
+  return rawText
     .replace(/\[insert [^\]]+\]/gi, "")
-    .replace(/\[your name\]/gi, "Mohammed Gamil")
-    .replace(/\[your title\]/gi, "AI Solutions Engineer")
-    .replace(/\[company name\]/gi, "Reference Agency")
-    .replace(/\[[^\]]+\]/g, "")
+    .replace(/\[[^\]]{1,40}\]/g, "")
     .trim();
+}
 
-  if (pastAssistantTurns.some((past) => past.trim() === cleaned)) {
-    cleaned += arabicInput
-      ? " هل تناسبك مواعيد هذا الأسبوع لمكالمة توضيحية؟"
-      : " Would a quick call this week work for your team?";
+export function classifyInboundSentiment(incomingBody: string): "positive" | "negative" | undefined {
+  const strippedForNeg = incomingBody
+    .replace(/\b(?:no\s+(?:problem|worries|issue|issues|doubt|rush|big\s+deal)|not\s+a\s+problem)\b/gi, "")
+    .replace(/لا\s*(?:مشكلة|مشكله|بأس|تقلق|يوجد\s*مشكلة|شكر\s*على\s*واجب)/g, "");
+
+  if (
+    /\b(?:not interested|no thanks|no thank you|unsubscribe|don'?t contact|do not contact|please remove|remove me|opt\s*out)\b|^\s*(?:no|nope|stop)\s*[!.]*$|(?:^|\s)لا(?:\s|$|[.!؟،])|مش مهتم|غير مهتم|إلغاء|توقف/i.test(
+      strippedForNeg
+    )
+  ) {
+    return "negative";
   }
 
-  if (cleaned.length > 400) {
-    const sentences = cleaned.split(/(?<=[.!?؟])\s+/);
-    cleaned = sentences.slice(0, 3).join(" ");
+  if (
+    /call|demo|schedule|yes|sure|sounds good|no problem|no worries|لا مشكلة|لا مشكله|\binterested\b|book|order|مكالمة|مواعيد|تم|موافق/i.test(
+      incomingBody
+    )
+  ) {
+    return "positive";
   }
 
-  return cleaned;
+  return undefined;
+}
+
+export function buildOptimizedSystemPrompt(
+  cfg: Partial<AutoReplyRuntimeConfig>,
+  leadContext?: LeadProfileContext | null,
+  conversationSummary?: string | null,
+  arabicInput?: boolean
+): string {
+  const parts: string[] = [];
+
+  if (cfg.businessName?.trim()) {
+    parts.push(`Business: ${cfg.businessName.trim()}`);
+  }
+  if (cfg.businessDescription?.trim()) {
+    parts.push(`About: ${cfg.businessDescription.trim()}`);
+  }
+
+  const baseRole =
+    cfg.systemPrompt?.trim() ||
+    "You are a concise, helpful WhatsApp assistant. Answer accurately using the knowledge base below and keep replies under 3 short sentences suitable for WhatsApp.";
+  parts.push(`Role & Instructions:\n${baseRole}`);
+
+  const toneDesc = TONE_MAP[cfg.aiTone || "friendly_professional"] || TONE_MAP.friendly_professional;
+  let langInstruction = arabicInput
+    ? "Reply in natural Arabic matching the user's dialect."
+    : "Reply in the same language as the user's latest message.";
+  if (cfg.aiLanguage === "ar") langInstruction = "Always reply in natural Arabic.";
+  else if (cfg.aiLanguage === "en") langInstruction = "Always reply in clear English.";
+  parts.push(`Tone: ${toneDesc} ${langInstruction}`);
+
+  if (cfg.businessKnowledgeBase?.trim()) {
+    parts.push(`Knowledge Base (facts, prices, FAQs):\n${cfg.businessKnowledgeBase.trim()}`);
+  }
+
+  if (cfg.llmCustomPrompt?.trim()) {
+    parts.push(`Additional Rules:\n${cfg.llmCustomPrompt.trim()}`);
+  }
+
+  if (leadContext) {
+    const leadLines = [
+      leadContext.recipientName && leadContext.recipientName !== "Lead" ? `Name: ${leadContext.recipientName}` : "",
+      leadContext.companyName ? `Company: ${leadContext.companyName}` : "",
+      leadContext.sector ? `Sector: ${leadContext.sector}` : "",
+      leadContext.jobTitle ? `Role: ${leadContext.jobTitle}` : "",
+      leadContext.signals ? `Signals: ${leadContext.signals}` : "",
+    ].filter(Boolean);
+    if (leadLines.length > 0) {
+      parts.push(`Contact Context: ${leadLines.join(" | ")}`);
+    }
+    if (leadContext.dossierPrompt?.trim()) {
+      parts.push(`Lead Dossier & Instructions:\n${leadContext.dossierPrompt.trim()}`);
+    }
+  }
+
+  if (conversationSummary?.trim()) {
+    parts.push(`Earlier Conversation Summary:\n${conversationSummary.trim()}`);
+  }
+
+  parts.push("WhatsApp Formatting: Keep replies natural, scannable, concise (no markdown tables or placeholder brackets).");
+
+  return parts.join("\n\n");
+}
+
+async function loadRuntimeConfig(): Promise<AutoReplyRuntimeConfig> {
+  const [waSetting, sysSetting] = await Promise.all([
+    prisma.whatsAppSetting.findUnique({ where: { id: "default" } }).catch(() => null),
+    prisma.systemSetting.findUnique({ where: { id: "default" } }).catch(() => null),
+  ]);
+
+  const rawKey =
+    decryptSecret(sysSetting?.llmApiKey) ||
+    process.env.OPENAI_API_KEY ||
+    process.env.GEMINI_API_KEY ||
+    process.env.ANTHROPIC_API_KEY ||
+    "";
+
+  const rawFallbackKey = decryptSecret(sysSetting?.llmFallbackApiKey);
+
+  return {
+    llmProvider: ((sysSetting?.llmProvider || "openai") as LlmProviderId),
+    llmApiKey: rawKey,
+    llmModel: sysSetting?.llmModel || "gpt-4o-mini",
+    llmBaseUrl: sysSetting?.llmBaseUrl || "",
+    llmTemperature: sysSetting?.llmTemperature ?? 0.4,
+    llmMaxTokens: sysSetting?.llmMaxTokens ?? 250,
+    llmFallbackProvider: sysSetting?.llmFallbackProvider || "",
+    llmFallbackModel: sysSetting?.llmFallbackModel || "",
+    llmFallbackApiKey: rawFallbackKey,
+    llmCustomPrompt: sysSetting?.llmCustomPrompt || "",
+    systemPrompt: waSetting?.systemPrompt || "",
+    businessName: sysSetting?.businessName || "",
+    businessDescription: sysSetting?.businessDescription || "",
+    businessKnowledgeBase: sysSetting?.businessKnowledgeBase || "",
+    aiTone: sysSetting?.aiTone || "friendly_professional",
+    aiLanguage: sysSetting?.aiLanguage || "auto",
+    maxHistoryTurns: sysSetting?.maxHistoryTurns ?? 12,
+    activeHoursEnabled: sysSetting?.activeHoursEnabled ?? false,
+    activeHoursStart: sysSetting?.activeHoursStart || "09:00",
+    activeHoursEnd: sysSetting?.activeHoursEnd || "22:00",
+    outsideHoursMessage: sysSetting?.outsideHoursMessage || "",
+    faqRulesJson: sysSetting?.faqRulesJson || "[]",
+    handoverKeywords: sysSetting?.handoverKeywords ?? "agent,human,support,موظف,خدمة العملاء,بشري",
+  };
 }
 
 export class WhatsAppAiAgent {
   static async generateReply(
     outreachId: string,
-    incomingBody: string
+    incomingBody: string,
+    now: Date = new Date()
   ): Promise<AiAgentDecision> {
-    const memoryHistory = await ConversationMemory.getHistory(outreachId, 15);
-    const leadContext = await ConversationMemory.buildLeadContext(outreachId);
-    const settings = await prisma.whatsAppSetting.findUnique({ where: { id: "default" } });
-    let sysSetting: { llmProvider?: string; llmApiKey?: string; llmModel?: string; llmBaseUrl?: string; llmCustomPrompt?: string } | null = null;
-    try {
-      sysSetting = await prisma.systemSetting.findUnique({ where: { id: "default" } });
-    } catch {
-      sysSetting = null;
-    }
+    const cfg = await loadRuntimeConfig();
+    return this.executePipeline(cfg, incomingBody, { outreachId, now });
+  }
 
-    const arabicInput = isArabic(incomingBody);
+  static async simulateReply(
+    incomingBody: string,
+    history: LlmMessage[] = [],
+    overrideCfg?: Partial<AutoReplyRuntimeConfig>
+  ): Promise<AiAgentDecision> {
+    const base = await loadRuntimeConfig();
+    const merged: AutoReplyRuntimeConfig = {
+      ...base,
+      ...overrideCfg,
+      llmApiKey:
+        overrideCfg?.llmApiKey && !overrideCfg.llmApiKey.includes("••••")
+          ? overrideCfg.llmApiKey
+          : base.llmApiKey,
+      llmFallbackApiKey:
+        overrideCfg?.llmFallbackApiKey && !overrideCfg.llmFallbackApiKey.includes("••••")
+          ? overrideCfg.llmFallbackApiKey
+          : base.llmFallbackApiKey,
+    };
+    return this.executePipeline(merged, incomingBody, { historyOverride: history, dryRun: true });
+  }
+
+  private static async executePipeline(
+    cfg: AutoReplyRuntimeConfig,
+    incomingBody: string,
+    opts: {
+      outreachId?: string;
+      historyOverride?: LlmMessage[];
+      dryRun?: boolean;
+      now?: Date;
+    }
+  ): Promise<AiAgentDecision> {
+    const arabicInput = isArabicText(incomingBody);
     const scoreDelta = calcScoreDelta(incomingBody);
 
-    const isBrochureRequest = /pdf|brochure|catalog|deck|profile|company overview|كتالوج|بروفايل|ملف|نبذة|معلومات الشركة/i.test(incomingBody);
-    if (isBrochureRequest) {
-      const brochureUrl = BROCHURE_PDF_URL ||
-        (sysSetting?.llmCustomPrompt?.match(/BROCHURE_URL=([^\s]+)/)?.[1]) ||
-        "";
-
-      const responseText = arabicInput
-        ? `بكل سرور! هذا هو ملف تعريف LeadScrape AI يوضح قدرات المنصة والتكاملات والحالات العملية. هل تحب نحدد 15 دقيقة للمناقشة بعد الاطلاع عليه؟`
-        : `Absolutely! Here is our company overview deck covering platform capabilities, integrations, and real-world case studies. Would you like to schedule a quick 15-minute call after reviewing it?`;
-
+    // Tier 0a: Active hours check (0 tokens)
+    if (cfg.activeHoursEnabled && !isWithinActiveHours(cfg.activeHoursStart, cfg.activeHoursEnd, opts.now)) {
+      const awayMsg =
+        cfg.outsideHoursMessage.trim() ||
+        (arabicInput
+          ? `شكراً لتواصلك! ساعات العمل لدينا من ${cfg.activeHoursStart} إلى ${cfg.activeHoursEnd}. سنرد عليك فور بدء الدوام.`
+          : `Thanks for reaching out! Our team is available ${cfg.activeHoursStart}–${cfg.activeHoursEnd}. We'll reply as soon as we're back.`);
       return {
-        response: responseText,
-        intent: "brochure",
+        action: "REPLY",
+        response: awayMsg,
+        source: "guardrail",
+        tokensUsed: 0,
+      };
+    }
+
+    // Tier 0b: Human handover keywords (0 tokens)
+    if (matchHandoverKeyword(incomingBody, cfg.handoverKeywords)) {
+      if (!opts.dryRun && opts.outreachId) {
+        await prisma.whatsAppOutreach
+          .update({ where: { id: opts.outreachId }, data: { isHumanHandled: true } })
+          .catch(() => {});
+      }
+      const handoverMsg = arabicInput
+        ? "تم تحويل محادثتك لأحد ممثلي خدمة العملاء وسيتواصل معك في أقرب وقت."
+        : "I'm connecting you with a human team member now—they'll reply shortly!";
+      return {
+        action: "HUMAN_TAKEOVER",
+        response: handoverMsg,
+        source: "guardrail",
+        tokensUsed: 0,
+        sentiment: "neutral",
+      };
+    }
+
+    // Tier 0c: Explicit opt-out (0 tokens)
+    if (
+      /\b(?:not interested|no thanks|no thank you|unsubscribe|don'?t contact|do not contact|please remove|remove me|opt\s*out)\b|^\s*stop\s*[!.]*$|مش مهتم|غير مهتم|إلغاء|توقف/i.test(
+        incomingBody
+      )
+    ) {
+      if (!opts.dryRun && opts.outreachId) {
+        const outreachRow = await prisma.whatsAppOutreach
+          .findUnique({ where: { id: opts.outreachId }, select: { contactPhone: true } })
+          .catch(() => null);
+        if (outreachRow?.contactPhone) {
+          const sys = await prisma.systemSetting
+            .findUnique({ where: { id: "default" }, select: { defaultCountryCode: true } })
+            .catch(() => null);
+          await addToDnc(
+            outreachRow.contactPhone,
+            "opt_out_reply",
+            "ai_auto",
+            sys?.defaultCountryCode || "20"
+          ).catch(() => {});
+        }
+        await prisma.whatsAppOutreach
+          .update({
+            where: { id: opts.outreachId },
+            data: { isHumanHandled: true, status: "closed", sentiment: "negative" },
+          })
+          .catch(() => {});
+      }
+      return {
+        action: "REPLY",
+        response: arabicInput
+          ? "تم الفهم، شكراً لوقتك! لن نزعجك مرة أخرى."
+          : "Understood—thanks for your time! We won't follow up further.",
+        sentiment: "negative",
+        intent: "opt_out",
+        source: "guardrail",
+        tokensUsed: 0,
+      };
+    }
+
+    // Tier 1: Zero-token FAQ fast-path
+    const faqHit = matchFaqRule(incomingBody, cfg.faqRulesJson);
+    if (faqHit) {
+      const faqAttachment = faqHit.attachmentUrl?.trim() || undefined;
+      return {
+        action: "REPLY",
+        response: faqHit.reply.trim(),
+        attachmentUrl: faqAttachment,
+        sendBrochure: Boolean(faqAttachment),
         sentiment: "positive",
-        leadScore: scoreDelta + 10,
-        ...(brochureUrl ? { attachmentUrl: brochureUrl } : {}),
+        leadScore: scoreDelta,
+        source: "faq",
+        tokensUsed: 0,
       };
     }
 
-    const isAskingForSlots = /slots|calendar|available times|which day|what time|مواعيد|متاحة|إيه المواعيد|أوقات|متى|اي وقت/i.test(incomingBody);
-    const isConfirmingBooking = /book|confirm|option 1|option 2|option 3|tomorrow at|غدا|غداً|احجزلي|احجز لي|أكد الحجز/i.test(incomingBody);
-
-    if (isAskingForSlots) {
-      const slots = await CalendarBookingService.getAvailableSlots();
-      const formattedSlots = slots.map((s, idx) => `${idx + 1}️⃣ ${s.formatted}`).join("\n");
-
-      if (arabicInput) {
-        return {
-          response: `المواعيد المتاحة حالياً للحجز عبر Google Calendar:\n${formattedSlots}\n\nيرجى الرد برقم الموعد أو اليوم الأنسب لك لتأكيد الحجز وتلقي دعوة التقويم تلقائياً!`,
-          sentiment: "positive",
-          intent: "demo",
-          leadScore: scoreDelta + 40,
-        };
-      } else {
-        return {
-          response: `Here are our upcoming available slots on Google Calendar:\n${formattedSlots}\n\nPlease reply with your preferred slot number or time to confirm your calendar invite!`,
-          sentiment: "positive",
-          intent: "demo",
-          leadScore: scoreDelta + 40,
-        };
-      }
-    }
-
-    if (isConfirmingBooking) {
-      const booking = await CalendarBookingService.bookCalendarSlot({
-        clientName: leadContext?.recipientName || "Lead",
-        clientPhone: leadContext?.contactPhone || outreachId,
-        slotText: incomingBody,
-        sector: leadContext?.sector,
-      });
-
-      if (arabicInput) {
-        return {
-          response: `تم الحجز بنجاح على Google Calendar! 📅\nالموعد: ${booking.formattedTime}\nتم تسجيل دعوة الاجتماع وإرسال تفاصيل العرض التوضيحي. ننتظرك في الموعد المحدّد!`,
-          sentiment: "positive",
-          intent: "demo",
-          leadScore: scoreDelta + 50,
-        };
-      } else {
-        return {
-          response: `Your demo has been successfully booked on Google Calendar! 📅\nSlot: ${booking.formattedTime}\nCalendar invitation has been created. Looking forward to our call!`,
-          sentiment: "positive",
-          intent: "demo",
-          leadScore: scoreDelta + 50,
-        };
-      }
-    }
-
-    const provider = sysSetting?.llmProvider || "openai";
-    const apiKey =
-      sysSetting?.llmApiKey ||
-      process.env.OPENAI_API_KEY ||
-      process.env.GEMINI_API_KEY ||
-      process.env.ANTHROPIC_API_KEY ||
-      "";
-
-    const whatsappSysPrompt = settings?.systemPrompt || WhatsAppService.MASTER_SYSTEM_PROMPT;
-    const globalCustomPrompt = sysSetting?.llmCustomPrompt ? `\n\nCLIENT CUSTOM SYSTEM PROMPT & RULES:\n${sysSetting.llmCustomPrompt}` : '';
-    const systemPrompt = `${whatsappSysPrompt}${globalCustomPrompt}`;
-
-    const isValidLlmKey =
-      apiKey &&
-      !apiKey.startsWith("dummy") &&
-      !/^[a-f0-9]{40}$/i.test(apiKey);
-
-    const forceArabic = arabicInput;
-
-    if (isValidLlmKey) {
-      try {
-        const slots = await CalendarBookingService.getAvailableSlots();
-        const slotsText = slots.map((s) => s.formatted).join(", ");
-
-        let contextInstruction = leadContext?.dossierPrompt
-          ? `${leadContext.dossierPrompt}\n\nCONSULTANT CONTACT: Mohammed Gamil, AI Solutions Engineer (+201003789522)\nREAL-TIME GOOGLE CALENDAR SLOTS:\n${slotsText}\n\nBASE REFERENCE AGENCY INSTRUCTIONS:\n${systemPrompt}\n\n${forceArabic ? "CRITICAL: Prospect replied in ARABIC. RESPOND IN NATURAL ARABIC!" : "CRITICAL: Default language is ENGLISH."}`
-          : `${systemPrompt}\n\nCONSULTANT IDENTITY:\n- Name: Mohammed Gamil (AI Solutions Engineer at Reference Agency)\n- Phone: +201003789522\n\nLEAD CONTEXT:\n- Name: ${leadContext?.recipientName || "Lead"}\n- Company: ${leadContext?.companyName || "Unknown"}\n- Sector: ${leadContext?.sector || "B2B"}\n\nREAL-TIME SLOTS:\n${slotsText}`;
-
-        const historyMessages = memoryHistory.map((turn) => ({
-          role: turn.role,
-          content: turn.content,
-        }));
-
-        let aiText: string | undefined;
-
-        if (provider === "gemini" || process.env.GEMINI_API_KEY) {
-          const geminiKey = process.env.GEMINI_API_KEY || apiKey;
-          const geminiModel = sysSetting?.llmModel || "gemini-2.5-flash";
-          const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${geminiKey}`;
-          const formattedHistory = historyMessages.map(m => `${m.role === "assistant" ? "AI Sales Rep" : "Prospect"}: ${m.content}`).join("\n");
-          const promptPayload = `SYSTEM CONTEXT:\n${contextInstruction}\n\nPAST CONVERSATION:\n${formattedHistory}\n\nPROSPECT LATEST MESSAGE:\n${incomingBody}`;
-
-          const res = await axios.post(
-            geminiUrl,
-            {
-              contents: [{ parts: [{ text: promptPayload }] }],
-              generationConfig: { temperature: 0.7, maxOutputTokens: 250 },
-            },
-            { headers: { "Content-Type": "application/json" }, timeout: 10000 }
-          );
-          aiText = res.data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        } else if (provider === "anthropic" || process.env.ANTHROPIC_API_KEY) {
-          const anthropicKey = process.env.ANTHROPIC_API_KEY || apiKey;
-          const anthropicModel = sysSetting?.llmModel || "claude-3-5-haiku-20241022";
-          const res = await axios.post(
-            "https://api.anthropic.com/v1/messages",
-            {
-              model: anthropicModel,
-              system: contextInstruction,
-              messages: [
-                ...historyMessages.map(m => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content })),
-                { role: "user", content: incomingBody },
-              ],
-              max_tokens: 250,
-            },
-            {
-              headers: {
-                "Content-Type": "application/json",
-                "x-api-key": anthropicKey,
-                "anthropic-version": "2023-06-01",
-              },
-              timeout: 10000,
-            }
-          );
-          aiText = res.data?.content?.[0]?.text?.trim();
-        } else {
-          const providerUrl =
-            sysSetting?.llmBaseUrl ||
-            (provider === "openrouter"
-              ? "https://openrouter.ai/api/v1/chat/completions"
-              : provider === "ollama"
-              ? "http://localhost:11434/v1/chat/completions"
-              : "https://api.openai.com/v1/chat/completions");
-          const model = sysSetting?.llmModel || "gpt-4o-mini";
-
-          const messages = [
-            { role: "system", content: contextInstruction },
-            ...historyMessages,
-            { role: "user", content: incomingBody },
-          ];
-
-          const res = await axios.post(
-            providerUrl,
-            { model, messages, temperature: 0.7, max_tokens: 200 },
-            {
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${apiKey}`,
-              },
-              timeout: 10000,
-            }
-          );
-          aiText = res.data?.choices?.[0]?.message?.content?.trim();
-        }
-
-        if (aiText) {
-          const pastAssistantTexts = memoryHistory
-            .filter((m) => m.role === "assistant")
-            .map((m) => m.content);
-
-          const sanitizedText = reflectAndSanitizeResponse(aiText, arabicInput, pastAssistantTexts);
-
-          let sentiment: "positive" | "negative" | "objection" | undefined = undefined;
-          if (/no\b|stop|not interested|unsubscribe|مش مهتم|لا/i.test(incomingBody)) {
-            sentiment = "negative";
-          } else if (/call|demo|schedule|yes|interested|book|meeting|مكالمة|مواعيد|تم|موافق/i.test(incomingBody)) {
-            sentiment = "positive";
-          }
-          return { response: sanitizedText, sentiment, leadScore: scoreDelta };
-        }
-      } catch (e: any) {
-        console.warn("[WhatsAppAiAgent] LLM chatbot completion fallback to rule engine:", e?.message);
-      }
-    }
-
-    for (const kb of KNOWLEDGE_BASE) {
-      if (kb.sectorMatch.test(incomingBody)) {
-        return {
-          response: arabicInput ? kb.responseAr : kb.responseEn,
-          sentiment: "positive",
-        };
-      }
-    }
-
-    if (GREETING_REGEX_AR.test(incomingBody) || GREETING_REGEX_EN.test(incomingBody)) {
-      if (arabicInput) {
-        return {
-          response: `أهلاً وسهلاً بك ${
-            leadContext?.recipientName && leadContext.recipientName !== "Lead" ? leadContext.recipientName : ""
-          }! معك مستشار النمو في LeadScrape AI. إحنا بنساعد الشركات التشغيلية في أتمتة العمليات، إدارة العمالة الميدانية، واستخراج العملاء بالذكاء الاصطناعي. ما هو المجال التشغيلي لشركتكم؟`,
-        };
-      } else {
-        return {
-          response: `Hello ${
-            leadContext?.recipientName && leadContext.recipientName !== "Lead" ? leadContext.recipientName : "there"
-          }! I'm your growth advisor from LeadScrape AI. We help operational businesses automate lead extraction and field workflow coordination over WhatsApp. What line of business are you in?`,
-        };
-      }
-    }
-
-    if (/price|cost|pricing|how much|rate|plan|fees|سعر|تكلفة|بكام|كم السعر|أسعار/i.test(incomingBody)) {
-      if (arabicInput) {
-        return {
-          response:
-            "تبدأ باقات LeadScrape AI من 99 دولار شهرياً شاملة محرك استخراج البيانات الميدانية، وتدقيق خرائط جوجل، ومساعد المبيعات للواتساب. هل تحب تحجز جلسة تجريبية لمدة 15 دقيقة؟",
-        };
-      } else {
-        return {
-          response:
-            "Our LeadScrape AI platform starts at $99/mo for automated lead extraction, Playwright discovery, and the WhatsApp AI sales agent. Would you like to schedule a quick 15-minute live demo?",
-        };
-      }
-    }
-
-    if (/\bnot interested\b|no thanks|unsubscribe|don'?t contact|please remove|مش مهتم|إلغاء|توقف/i.test(incomingBody)) {
-      if (arabicInput) {
-        return {
-          response: "تم الفهم، شكراً لوقتك! نتمنى لك التوفيق، وإذا احتجت أي استشارة مستقبلاً نتشرف بتواصلك.",
-          sentiment: "negative",
-        };
-      } else {
-        return {
-          response: "Understood, thanks for your time! Let us know if your requirements change in the future. Have a great day.",
-          sentiment: "negative",
-        };
-      }
-    }
-
-    if (/demo|call|meeting|book|schedule|\binterested\b|yes|sure|ok|sounds good|مكالمة|ميعاد|مواعيد|موافق|تم|عرض/i.test(incomingBody)) {
-      if (arabicInput) {
-        return {
-          response:
-            "ممتاز جداً! هل يناسبك مكالمة استكشافية لمدة 15 دقيقة هذا الأسبوع؟ يرجى تحديد اليوم والوقت الأنسب لك لإرسال دعوة التقويم.",
-          sentiment: "positive",
-        };
-      } else {
-        return {
-          response:
-            "Great! Would a 15-minute discovery call this week work for you? Please let me know a day and time that works best for you.",
-          sentiment: "positive",
-        };
-      }
-    }
-
-    const assistantTurns = memoryHistory.filter((m) => m.role === "assistant");
-    const turnCount = assistantTurns.length;
-
-    if (turnCount >= 2) {
-      if (arabicInput) {
-        return {
-          response: `شكراً لتواصلك معنا ${
-            leadContext?.recipientName && leadContext.recipientName !== "Lead" ? leadContext.recipientName : ""
-          }! هل يناسبك نحدد مكالمة سريعة لمدة 15 دقيقة نوضح فيها بالتفصيل كيف ينطبق النظام على طبيعة عملكم؟`,
-        };
-      } else {
-        return {
-          response: `Thanks for the details! Would a quick 15-minute live demo this week work for your team so we can demonstrate how it fits your workflow?`,
-        };
-      }
-    }
-
-    if (arabicInput) {
+    // Tier 2: Optimized BYOK LLM completion
+    const hasKey = Boolean(cfg.llmApiKey?.trim()) || cfg.llmProvider === "ollama";
+    if (!hasKey) {
       return {
-        response: `أهلاً بك! يسعدنا التعرف على طبيعة العمليات لديكم في ${
-          leadContext?.companyName || "شركتكم"
-        } وتوضيح كيف يقوم نظام الذكاء الاصطناعي بنمو المبيعات وأتمتة المهام. هل يناسبكم مكالمة 15 دقيقة هذا الأسبوع؟`,
+        action: "IGNORE",
+        response: "",
+        source: "fallback",
+        tokensUsed: 0,
       };
     }
+
+    let history: LlmMessage[] = opts.historyOverride || [];
+    let leadContext: LeadProfileContext | null = null;
+    let outreachSummary: string | null = null;
+
+    if (!opts.dryRun && opts.outreachId) {
+      const [hist, ctx, outreachRow] = await Promise.all([
+        ConversationMemory.getHistory(opts.outreachId, Math.max(2, cfg.maxHistoryTurns)),
+        ConversationMemory.buildLeadContext(opts.outreachId),
+        prisma.whatsAppOutreach
+          .findUnique({ where: { id: opts.outreachId }, select: { conversationSummary: true } })
+          .catch(() => null),
+      ]);
+      history = hist;
+      leadContext = ctx;
+      outreachSummary = outreachRow?.conversationSummary || null;
+    }
+
+    const systemPrompt = buildOptimizedSystemPrompt(cfg, leadContext, outreachSummary, arabicInput);
+
+    // Ensure the latest user turn isn't duplicated if history already ends with it
+    const turns: LlmMessage[] = [...history];
+    const lastTurn = turns[turns.length - 1];
+    if (!lastTurn || lastTurn.role !== "user" || lastTurn.content.trim() !== incomingBody.trim()) {
+      turns.push({ role: "user", content: incomingBody });
+    }
+
+    const primaryCfg: LlmConfig = {
+      provider: cfg.llmProvider,
+      apiKey: cfg.llmApiKey,
+      model: cfg.llmModel,
+      baseUrl: cfg.llmBaseUrl,
+      temperature: cfg.llmTemperature,
+      maxTokens: cfg.llmMaxTokens,
+    };
+
+    const fallbackCfg: LlmConfig | null = cfg.llmFallbackProvider
+      ? {
+          provider: cfg.llmFallbackProvider as LlmProviderId,
+          apiKey: cfg.llmFallbackApiKey,
+          model: cfg.llmFallbackModel,
+          temperature: cfg.llmTemperature,
+          maxTokens: cfg.llmMaxTokens,
+        }
+      : null;
+
+    const completion = await LlmClient.complete(primaryCfg, systemPrompt, turns, fallbackCfg);
+    const extracted = extractAttachmentUrl(completion.text);
+    const cleaned = sanitizeReply(extracted.text);
+    const brochureRequested = /pdf|brochure|catalog|deck|profile|كتالوج|بروفايل|ملف/i.test(incomingBody);
+    const configuredBrochureUrl = process.env.WHATSAPP_BROCHURE_URL?.trim() || undefined;
+    const attachmentUrl = extracted.attachmentUrl || (brochureRequested ? configuredBrochureUrl : undefined);
+    const totalTokens = completion.inputTokens + completion.outputTokens;
+
+    if (!opts.dryRun) {
+      void prisma.systemSetting
+        .update({
+          where: { id: "default" },
+          data: {
+            totalTokensUsed: { increment: totalTokens },
+            totalRepliesSent: { increment: 1 },
+          },
+        })
+        .catch(() => {});
+
+      if (opts.outreachId) {
+        void maybeUpdateRollingSummary(opts.outreachId, cfg.maxHistoryTurns, primaryCfg);
+      }
+    }
+
+    const sentiment = classifyInboundSentiment(incomingBody);
 
     return {
-      response: `Thanks for reaching out! We'd love to learn more about ${
-        leadContext?.companyName ? leadContext.companyName + "'s" : "your"
-      } current operational setup and demonstrate how our B2B AI lead suite automates your workflow. Would a 15-minute call this week work for you?`,
+      action: "REPLY",
+      response: cleaned,
+      attachmentUrl,
+      sendBrochure: Boolean(attachmentUrl),
+      sentiment,
+      leadScore: scoreDelta,
+      source: "llm",
+      tokensUsed: totalTokens,
+      inputTokens: completion.inputTokens,
+      outputTokens: completion.outputTokens,
+      cachedTokens: completion.cachedTokens,
+      latencyMs: completion.latencyMs,
+      provider: completion.provider,
+      model: completion.model,
     };
   }
 
+  /**
+   * Preserved for backwards-compatible unit tests and quick turn evaluation.
+   */
   static async evaluateTurn(
     turns: Array<{ direction: string; body: string; createdAt: string }>,
-    leadProfile: { contactPhone: string; recipientName?: string }
+    _leadProfile: { contactPhone: string; recipientName?: string }
   ): Promise<AiAgentDecision> {
-    const lastMsg = turns.length > 0 ? turns[turns.length - 1].body : "";
     const isAr = turns.some((t) => /[\u0600-\u06FF]/.test(t.body));
     const isBrochure = turns.some((t) => /pdf|brochure|catalog|deck|profile|كتالوج|بروفايل|ملف/i.test(t.body));
     const text = isAr
-      ? `أهلاً بك يا فندم! سعداء بالتواصل معك مع Reference Agency للحلول والاستشارات. كيف يمكننا مساعدتك اليوم؟`
-      : `Hello! Thank you for contacting Reference Agency. How can we assist your business workflow today?`;
+      ? `أهلاً بك! سعداء بالتواصل معك. كيف يمكننا مساعدتك اليوم؟`
+      : `Hello! Thank you for contacting us. How can we assist you today?`;
     return {
       action: "REPLY",
       response: text,
@@ -430,5 +512,43 @@ export class WhatsAppAiAgent {
       sendBrochure: isBrochure,
       confidence: 0.95,
     };
+  }
+}
+
+async function maybeUpdateRollingSummary(
+  outreachId: string,
+  maxHistoryTurns: number,
+  llmCfg: LlmConfig
+): Promise<void> {
+  try {
+    const count = await prisma.whatsAppMessage.count({ where: { outreachId } });
+    if (count < maxHistoryTurns + 6 || count % 8 !== 0) return;
+
+    const olderMessages = await prisma.whatsAppMessage.findMany({
+      where: { outreachId },
+      orderBy: { createdAt: "asc" },
+      take: Math.max(4, count - maxHistoryTurns),
+    });
+    if (olderMessages.length < 4) return;
+
+    const transcript = olderMessages
+      .map((m) => `${m.direction === "inbound" ? "User" : "Assistant"}: ${m.body}`)
+      .join("\n")
+      .slice(0, 3000);
+
+    const summaryRes = await LlmClient.complete(
+      { ...llmCfg, maxTokens: 120, temperature: 0.2 },
+      "Summarize the key facts, customer intent, and commitments from this WhatsApp conversation in 2 concise bullet points.",
+      [{ role: "user", content: transcript }]
+    );
+
+    if (summaryRes.text) {
+      await prisma.whatsAppOutreach.update({
+        where: { id: outreachId },
+        data: { conversationSummary: summaryRes.text.trim() },
+      });
+    }
+  } catch {
+    // Non-critical background optimization
   }
 }

@@ -2,11 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import axios from "axios";
 import { WhatsAppService } from "@/services/whatsapp-service";
 import { formatWhatsAppPhone } from "@/lib/phone-formatter";
+import { requireValidLicense } from "@/lib/license/guard";
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   try {
+    const lic = await requireValidLicense();
+    if (!lic.valid) return lic.response;
+
     const body = await req.json().catch(() => ({}));
     const {
       action,
@@ -56,11 +60,14 @@ export async function POST(req: NextRequest) {
 
       if (action === "create" && name) {
         const res = await axios.post(`${targetUrl}/sessions`, { name: name.trim() }, { headers, timeout: 20000 });
+        const createdId = res.data?.id || name.trim();
+        void WhatsAppService.ensureSessionWebhook(createdId);
         return NextResponse.json({ success: true, session: res.data });
       }
 
       if (action === "start" && id) {
-        const res = await axios.post(`${targetUrl}/sessions/${encodeURIComponent(id)}/start`, {}, { headers, timeout: 30000 });
+        const res = await axios.post(`${targetUrl}/sessions/${encodeURIComponent(id)}/start`, {}, { headers, timeout: HTTP_TIMEOUT });
+        void WhatsAppService.ensureSessionWebhook(id);
         return NextResponse.json({ success: true, session: res.data });
       }
 

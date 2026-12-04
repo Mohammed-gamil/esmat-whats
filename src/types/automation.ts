@@ -55,6 +55,10 @@ export interface DelaySettings {
   delaySeconds: number; // Delay in seconds between messages (e.g. 10, 20, 30, 60, etc.)
   delayMinutes?: number; // Delay in minutes (for legacy compatibility)
   customSeconds?: number; // Total seconds
+  minDelaySeconds?: number; // Minimum jitter delay in seconds (>= 5)
+  maxDelaySeconds?: number; // Maximum jitter delay in seconds (>= minDelaySeconds)
+  batchPauseEvery?: number; // Cool-down pause after every N sent messages (0 = disabled)
+  batchPauseMinutes?: number; // Cool-down pause duration in minutes
 }
 
 export interface RecipientQueueItem {
@@ -65,9 +69,11 @@ export interface RecipientQueueItem {
   assignedVariation: MessageVariation;
   resolvedMessage: string;
   imageUrl?: string; // Resolved image URL from the assigned variation
-  status: 'queued' | 'sending' | 'sent' | 'failed' | 'skipped';
+  status: 'queued' | 'sending' | 'sent' | 'failed' | 'skipped' | 'skipped_dnc';
   sentAt?: string;
+  messageId?: string; // WhatsApp Message ID from OpenWA / Baileys socket
   error?: string;
+  errorCode?: string;
 }
 
 export interface ExecutionLog {
@@ -80,14 +86,17 @@ export interface ExecutionLog {
 }
 
 export interface AutomationExecutionState {
-  status: 'idle' | 'running' | 'paused' | 'completed' | 'stopped';
+  status: 'idle' | 'scheduled' | 'running' | 'paused' | 'completed' | 'stopped';
   currentIndex: number;
   totalRecipients: number;
   sentCount: number;
   failedCount: number;
+  skippedDncCount?: number;
   remainingSecondsForNext: number;
   queue: RecipientQueueItem[];
   logs: ExecutionLog[];
+  sessionId?: string;
+  scheduledAt?: string;
   startedAt?: string;
   completedAt?: string;
 }

@@ -37,6 +37,11 @@ model WhatsAppOutreach {
   sentiment    String?   /// "positive" | "neutral" | "negative" | "objection"
   leadScore    Int       @default(0)  /// 0-100 interest score; >= 60 = auto-qualified
   isHumanHandled Boolean @default(false) /// true = human rep took over, AI pauses auto-reply
+  conversationSummary String? /// Rolling summary of older conversation turns for token optimization
+  aiPausedUntil DateTime? /// Temporary auto-pause timestamp when owner sends a manual message from phone
+  tags         String    @default("") /// Comma-separated CRM tags (e.g. "Hot,Follow-up")
+  campaignId   String?   /// Originating campaign ID if applicable
+  unreadCount  Int       @default(0) /// Unread inbound message count for Unified Inbox
   
   sessionId    String
   session      WhatsAppSession @relation(fields: [sessionId], references: [id])
@@ -94,6 +99,42 @@ model SystemSetting {
   llmBaseUrl  String @default("")
   /// Custom prompt instructions for extraction/AI logic
   llmCustomPrompt String @default("")
+  /// LLM tuning & fallback
+  llmTemperature        Float   @default(0.4)
+  llmMaxTokens          Int     @default(250)
+  llmFallbackProvider   String  @default("")
+  llmFallbackModel      String  @default("")
+  llmFallbackApiKey     String  @default("")
+
+  // --- AI Auto-Reply Business Profile & Optimization Settings ---
+  businessName          String  @default("")
+  businessDescription   String  @default("")
+  businessKnowledgeBase String  @default("")
+  aiTone                String  @default("friendly_professional")
+  aiLanguage            String  @default("auto")
+  debounceMs            Int     @default(3500)
+  maxHistoryTurns       Int     @default(12)
+  cooldownSeconds       Int     @default(0)
+  humanTakeoverMinutes  Int     @default(60)
+  ignoreGroups          Boolean @default(true)
+  activeHoursEnabled    Boolean @default(false)
+  activeHoursStart      String  @default("09:00")
+  activeHoursEnd        String  @default("22:00")
+  outsideHoursMessage   String  @default("")
+  faqRulesJson          String  @default("[]")
+  handoverKeywords      String  @default("agent,human,support,موظف,خدمة العملاء,بشري")
+  totalTokensUsed       Int     @default(0)
+  totalRepliesSent      Int     @default(0)
+
+  // --- Anti-Ban & Campaign Guardrail Settings ---
+  dailySendLimit        Int     @default(250)
+  hourlySendLimit       Int     @default(45)
+  batchPauseEvery       Int     @default(25)
+  batchPauseMinutes     Int     @default(5)
+  dailySentCount        Int     @default(0)
+  dailySentDate         String  @default("")
+  defaultCountryCode    String  @default("20")
+
   /// Freshness filter
   freshnessFilter String @default("7d")
 
@@ -163,4 +204,23 @@ model IcpProspect {
   status           String    @default("new")
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
+}
+
+/// Do-Not-Contact / Opt-Out Blacklist
+model DncContact {
+  id        String   @id @default(cuid())
+  phone     String   @unique
+  reason    String   @default("opt_out")
+  source    String   @default("manual")
+  createdAt DateTime @default(now())
+}
+
+/// Persistent Bulk Campaign Runner State
+model CampaignJob {
+  id          String    @id @default("default")
+  status      String    @default("idle")
+  sessionId   String?
+  scheduledAt DateTime?
+  stateJson   String    @default("{}")
+  updatedAt   DateTime  @updatedAt
 }

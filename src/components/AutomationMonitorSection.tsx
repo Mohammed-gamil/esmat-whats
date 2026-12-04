@@ -18,6 +18,8 @@ import {
   Server,
   Cloud,
   Check,
+  CalendarClock,
+  Ban,
 } from 'lucide-react';
 import {
   AutomationExecutionState,
@@ -34,14 +36,20 @@ interface AutomationMonitorSectionProps {
   parseResult: CsvParseResult | null;
   variations: MessageVariation[];
   delaySettings: DelaySettings;
+  selectedSessionId?: string;
+  defaultCountryCode?: string;
+  scheduledAt?: string;
 }
 
-type QueueFilter = 'all' | 'sent' | 'failed' | 'queued';
+type QueueFilter = 'all' | 'sent' | 'failed' | 'skipped_dnc' | 'queued';
 
 export function AutomationMonitorSection({
   parseResult,
   variations,
   delaySettings,
+  selectedSessionId = '',
+  defaultCountryCode = '20',
+  scheduledAt = '',
 }: AutomationMonitorSectionProps) {
   const [executionState, setExecutionState] = useState<AutomationExecutionState>({
     status: 'idle',
@@ -65,21 +73,35 @@ export function AutomationMonitorSection({
   const recipientColumn = parseResult?.recipientColumn || 'phone';
   const rows = parseResult?.rows || [];
 
-  // Get active delay in seconds
-  const getDelaySeconds = (): number => {
-    if (delaySettings.delaySeconds && delaySettings.delaySeconds > 0) {
+  // Get active min/max delay in seconds
+  const getMinDelaySeconds = (): number => {
+    if (delaySettings.minDelaySeconds && delaySettings.minDelaySeconds >= 5) {
+      return delaySettings.minDelaySeconds;
+    }
+    if (delaySettings.delaySeconds && delaySettings.delaySeconds >= 5) {
       return delaySettings.delaySeconds;
     }
     if (delaySettings.delayMinutes && delaySettings.delayMinutes > 0) {
-      return Math.round(delaySettings.delayMinutes * 60);
+      return Math.max(5, Math.round(delaySettings.delayMinutes * 60));
     }
     return 30;
   };
 
+  const getMaxDelaySeconds = (): number => {
+    const min = getMinDelaySeconds();
+    if (delaySettings.maxDelaySeconds && delaySettings.maxDelaySeconds >= min) {
+      return delaySettings.maxDelaySeconds;
+    }
+    return min;
+  };
+
+  const getDelaySeconds = (): number => getMinDelaySeconds();
+
   const formatSeconds = (sec: number): string => {
-    if (sec < 60) return `${sec}s`;
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
+    const rounded = Math.round(sec);
+    if (rounded < 60) return `${rounded}s`;
+    const m = Math.floor(rounded / 60);
+    const s = rounded % 60;
     return s > 0 ? `${m}m ${s}s` : `${m}m`;
   };
 
@@ -87,35 +109,35 @@ export function AutomationMonitorSection({
   useEffect(() => {
     const fetchServerState = async () => {
       try {
-        const res = await fetch('/api/whatsapp/automation-runner');
+        const res = await fetch('/api/whatsapp/automation-runner', { cache: 'no-store' });
         const data = await res.json().catch(() => ({}));
         if (data.success && data.state && data.state.queue && data.state.queue.length > 0) {
           setExecutionState(data.state);
           setServerSynced(true);
         } else if (rows.length > 0) {
-          const queue = buildRecipientQueue(rows, recipientColumn, variations);
+          const queue = buildRecipientQueue(rows, recipientColumn, variations, defaultCountryCode);
           const initial = createInitialExecutionState(queue);
           setExecutionState(initial);
         }
       } catch (e) {
         if (rows.length > 0) {
-          const queue = buildRecipientQueue(rows, recipientColumn, variations);
+          const queue = buildRecipientQueue(rows, recipientColumn, variations, defaultCountryCode);
           setExecutionState(createInitialExecutionState(queue));
         }
       }
     };
 
     fetchServerState();
-  }, [rows.length, recipientColumn]);
+  }, [rows.length, recipientColumn, defaultCountryCode]);
 
-  // Polling loop: continuously sync state from server whenever running
+  // Polling loop: continuously sync state from server whenever running or scheduled
   useEffect(() => {
-    if (executionState.status === 'running') {
+    if (executionState.status === 'running' || executionState.status === 'scheduled') {
       if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
 
       pollIntervalRef.current = setInterval(async () => {
         try {
-          const res = await fetch('/api/whatsapp/automation-runner');
+          const res = await fetch('/api/whatsapp/automation-runner', { cache: 'no-store' });
           const data = await res.json().catch(() => ({}));
           if (data.success && data.state) {
             setExecutionState(data.state);
@@ -136,15 +158,19 @@ export function AutomationMonitorSection({
     };
   }, [executionState.status]);
 
-  // Scroll internal log terminal box when new logs arrive while running
+  // Keep newest log visible at top (CsvAutomationRunner prepends newest logs at index 0)
+  const latestLogId = executionState.logs[0]?.id;
   useEffect(() => {
-    if (executionState.status === 'running' && terminalContainerRef.current) {
-      terminalContainerRef.current.scrollTop = terminalContainerRef.current.scrollHeight;
+    if (
+      (executionState.status === 'running' || executionState.status === 'scheduled') &&
+      terminalContainerRef.current
+    ) {
+      terminalContainerRef.current.scrollTop = 0;
     }
-  }, [executionState.logs.length, executionState.status]);
+  }, [latestLogId, executionState.logs.length, executionState.status]);
 
   /**
-   * Start bulk automation in server background.
+   * Start bulk automation in server background (or schedule for scheduledAt).
    */
   const handleStartAutomation = async () => {
     if (rows.length === 0) {
@@ -156,8 +182,13 @@ export function AutomationMonitorSection({
       return;
     }
 
-    const queue = buildRecipientQueue(rows, recipientColumn, variations);
-    const delaySec = getDelaySeconds();
+    const queue = buildRecipientQueue(rows, recipientColumn, variations, defaultCountryCode);
+    const minDelaySec = getMinDelaySeconds();
+    const maxDelaySec = getMaxDelaySeconds();
+    const batchPauseEvery = delaySettings.batchPauseEvery ?? 0;
+    const batchPauseMinutes = delaySettings.batchPauseMinutes ?? 0;
+    const scheduledIso = scheduledAt ? new Date(scheduledAt).toISOString() : undefined;
+
     setIsActionLoading(true);
 
     try {
@@ -167,12 +198,22 @@ export function AutomationMonitorSection({
         body: JSON.stringify({
           action: 'start',
           queue,
+          sessionId: selectedSessionId || undefined,
+          scheduledAt: scheduledIso,
+          minDelaySeconds: minDelaySec,
+          maxDelaySeconds: maxDelaySec,
+          batchPauseEvery,
+          batchPauseMinutes,
           delaySettings: {
-            delaySeconds: delaySec,
-            delayMinutes: Math.round((delaySec / 60) * 100) / 100,
-            customSeconds: delaySec,
+            delaySeconds: minDelaySec,
+            delayMinutes: Math.round((minDelaySec / 60) * 100) / 100,
+            customSeconds: minDelaySec,
+            minDelaySeconds: minDelaySec,
+            maxDelaySeconds: maxDelaySec,
+            batchPauseEvery,
+            batchPauseMinutes,
           },
-          defaultCountryCode: '20',
+          defaultCountryCode: defaultCountryCode || '20',
           simulateTyping: true,
         }),
       });
@@ -260,7 +301,10 @@ export function AutomationMonitorSection({
    * Resend / Retry ALL failed recipient numbers on server.
    */
   const handleRetryFailedMessages = async () => {
-    const delaySec = getDelaySeconds();
+    const minDelaySec = getMinDelaySeconds();
+    const maxDelaySec = getMaxDelaySeconds();
+    const batchPauseEvery = delaySettings.batchPauseEvery ?? 0;
+    const batchPauseMinutes = delaySettings.batchPauseMinutes ?? 0;
     setIsActionLoading(true);
     try {
       const res = await fetch('/api/whatsapp/automation-runner', {
@@ -268,10 +312,18 @@ export function AutomationMonitorSection({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'retry-failed',
+          minDelaySeconds: minDelaySec,
+          maxDelaySeconds: maxDelaySec,
+          batchPauseEvery,
+          batchPauseMinutes,
           delaySettings: {
-            delaySeconds: delaySec,
-            delayMinutes: Math.round((delaySec / 60) * 100) / 100,
-            customSeconds: delaySec,
+            delaySeconds: minDelaySec,
+            delayMinutes: Math.round((minDelaySec / 60) * 100) / 100,
+            customSeconds: minDelaySec,
+            minDelaySeconds: minDelaySec,
+            maxDelaySeconds: maxDelaySec,
+            batchPauseEvery,
+            batchPauseMinutes,
           },
         }),
       });
@@ -311,19 +363,44 @@ export function AutomationMonitorSection({
   };
 
   /**
-   * Export full CSV report.
+   * Export full Delivery Report CSV (uses server ?format=csv when available, or builds from current queue).
    */
-  const handleExportLog = () => {
+  const handleExportDeliveryReportCsv = async () => {
+    try {
+      const serverRes = await fetch('/api/whatsapp/automation-runner?format=csv', {
+        cache: 'no-store',
+      });
+      const contentType = serverRes.headers.get('content-type') || '';
+      if (serverRes.ok && contentType.includes('text/csv')) {
+        const csvText = await serverRes.text();
+        if (csvText.trim()) {
+          const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.setAttribute('download', `delivery_report_${Date.now()}.csv`);
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          URL.revokeObjectURL(url);
+          return;
+        }
+      }
+    } catch {
+      // Fallback to client queue export below
+    }
+
     if (executionState.queue.length === 0) return;
     const csvLines = [
-      'Recipient ID,Recipient Contact,Variation Assigned,Status,Sent At,Error Reason,Message Content',
+      'Recipient ID,Recipient Contact,Variation Assigned,Status,Sent At,Error Code,Error Reason,Message Content',
     ];
 
     executionState.queue.forEach((q) => {
       const cleanMsg = `"${q.resolvedMessage.replace(/"/g, '""')}"`;
       const cleanErr = `"${(q.error || '').replace(/"/g, '""')}"`;
+      const cleanCode = `"${(q.errorCode || '').replace(/"/g, '""')}"`;
       csvLines.push(
-        `"${q.recipientId}","${q.recipientContact}","${q.assignedVariation.title}","${q.status}","${q.sentAt || ''}",${cleanErr},${cleanMsg}`
+        `"${q.recipientId}","${q.recipientContact}","${q.assignedVariation.title}","${q.status}","${q.sentAt || ''}",${cleanCode},${cleanErr},${cleanMsg}`
       );
     });
 
@@ -331,10 +408,11 @@ export function AutomationMonitorSection({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `automation_report_${Date.now()}.csv`);
+    link.setAttribute('download', `delivery_report_${Date.now()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   /**
@@ -368,6 +446,7 @@ export function AutomationMonitorSection({
   const filteredQueue = executionState.queue.filter((item) => {
     if (activeFilter === 'sent') return item.status === 'sent';
     if (activeFilter === 'failed') return item.status === 'failed';
+    if (activeFilter === 'skipped_dnc') return item.status === 'skipped_dnc' || item.status === 'skipped';
     if (activeFilter === 'queued') return item.status === 'queued' || item.status === 'sending';
     return true;
   });
@@ -375,12 +454,17 @@ export function AutomationMonitorSection({
   const totalCount = executionState.totalRecipients || executionState.queue.length;
   const sentCount = executionState.queue.filter((q) => q.status === 'sent').length;
   const failedCount = executionState.queue.filter((q) => q.status === 'failed').length;
+  const skippedDncCount = executionState.queue.filter(
+    (q) => q.status === 'skipped_dnc' || q.status === 'skipped'
+  ).length;
   const queuedCount = executionState.queue.filter((q) => q.status === 'queued' || q.status === 'sending').length;
 
   const progressPercent =
-    totalCount > 0 ? Math.round(((sentCount + failedCount) / totalCount) * 100) : 0;
+    totalCount > 0 ? Math.round(((sentCount + failedCount + skippedDncCount) / totalCount) * 100) : 0;
 
-  const currentDelaySec = getDelaySeconds();
+  const minDelaySec = getMinDelaySeconds();
+  const maxDelaySec = getMaxDelaySeconds();
+  const currentDelaySec = minDelaySec;
 
   return (
     <div className="glass-panel rounded-2xl p-6 shadow-2xl space-y-6">
@@ -399,6 +483,8 @@ export function AutomationMonitorSection({
                 className={`px-2.5 py-0.5 rounded-full text-xs font-mono border font-semibold ${
                   executionState.status === 'running'
                     ? 'bg-[#10b981]/20 text-[#10b981] border-[#10b981]/40 animate-pulse'
+                    : executionState.status === 'scheduled'
+                    ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
                     : executionState.status === 'paused'
                     ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                     : executionState.status === 'completed'
@@ -448,19 +534,21 @@ export function AutomationMonitorSection({
             >
               {isActionLoading ? (
                 <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : scheduledAt ? (
+                <CalendarClock className="w-4 h-4" />
               ) : (
                 <Play className="w-4 h-4 fill-white" />
               )}
-              <span>Start Background Automation</span>
+              <span>{scheduledAt ? 'Schedule Campaign' : 'Start Background Automation'}</span>
             </button>
-          ) : executionState.status === 'running' ? (
+          ) : executionState.status === 'running' || executionState.status === 'scheduled' ? (
             <button
               onClick={handlePauseAutomation}
               disabled={isActionLoading}
               className="px-4 py-2.5 text-xs font-bold rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
             >
               <Pause className="w-4 h-4 fill-amber-300" />
-              <span>Pause</span>
+              <span>{executionState.status === 'scheduled' ? 'Pause Schedule' : 'Pause'}</span>
             </button>
           ) : (
             <button
@@ -486,6 +574,25 @@ export function AutomationMonitorSection({
         </div>
       </div>
 
+      {/* Scheduled Campaign Banner */}
+      {(executionState.status === 'scheduled' || executionState.scheduledAt) && (
+        <div className="p-3.5 rounded-xl bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 text-xs flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2">
+            <CalendarClock className="w-4 h-4 text-cyan-400 shrink-0" />
+            <span>
+              <strong>Scheduled Campaign:</strong>{' '}
+              {executionState.scheduledAt
+                ? `Set to launch at ${new Date(executionState.scheduledAt).toLocaleString()}`
+                : 'Waiting for scheduled launch time'}
+              {executionState.sessionId ? ` • Session: ${executionState.sessionId}` : ''}
+            </span>
+          </div>
+          <span className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/30 font-mono text-[10px] uppercase">
+            {executionState.status}
+          </span>
+        </div>
+      )}
+
       {/* Progress Metrics Banner & Countdown Timer */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         {/* Progress Bar Metric */}
@@ -500,10 +607,13 @@ export function AutomationMonitorSection({
               style={{ width: `${progressPercent}%` }}
             />
           </div>
-          <div className="flex items-center justify-between text-[11px] font-mono pt-1">
+          <div className="flex items-center justify-between text-[11px] font-mono pt-1 flex-wrap gap-2">
             <span className="text-emerald-400 font-semibold">✓ Sent: {sentCount}</span>
             <span className={failedCount > 0 ? 'text-rose-400 font-bold' : 'text-white/50'}>
               ✗ Failed: {failedCount}
+            </span>
+            <span className={skippedDncCount > 0 ? 'text-amber-300 font-bold' : 'text-white/50'}>
+              ⊘ Skipped DNC: {skippedDncCount}
             </span>
             <span className="text-white/50">Total: {totalCount}</span>
           </div>
@@ -517,8 +627,10 @@ export function AutomationMonitorSection({
               <span>Inter-Message Countdown Timer:</span>
             </span>
             <p className="text-xs text-white/50 mt-0.5">
-              {executionState.status === 'running' && executionState.remainingSecondsForNext > 0
-                ? 'Server pacing active between messages...'
+              {executionState.status === 'scheduled' && executionState.scheduledAt
+                ? `Scheduled for ${new Date(executionState.scheduledAt).toLocaleTimeString()}...`
+                : executionState.status === 'running' && executionState.remainingSecondsForNext > 0
+                ? 'Server randomized anti-ban pacing active...'
                 : executionState.status === 'running'
                 ? 'Server dispatching message...'
                 : executionState.status === 'paused'
@@ -534,7 +646,7 @@ export function AutomationMonitorSection({
                 : `${currentDelaySec}s`}
             </span>
             <span className="block text-[10px] text-[#ff8c5a]/80 font-mono">
-              Delay: {formatSeconds(currentDelaySec)}
+              Jitter: {minDelaySec === maxDelaySec ? formatSeconds(minDelaySec) : `${minDelaySec}s–${maxDelaySec}s`}
             </span>
           </div>
         </div>
@@ -546,7 +658,7 @@ export function AutomationMonitorSection({
         <div className="space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             {/* Filter Tabs */}
-            <div className="flex items-center gap-1 p-1 bg-[#081419] border border-white/10 rounded-xl text-xs font-mono">
+            <div className="flex items-center gap-1 p-1 bg-[#081419] border border-white/10 rounded-xl text-xs font-mono flex-wrap">
               <button
                 type="button"
                 onClick={() => setActiveFilter('all')}
@@ -584,6 +696,19 @@ export function AutomationMonitorSection({
               </button>
               <button
                 type="button"
+                onClick={() => setActiveFilter('skipped_dnc')}
+                className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                  activeFilter === 'skipped_dnc'
+                    ? 'bg-amber-500 text-slate-950 font-bold shadow-sm'
+                    : skippedDncCount > 0
+                    ? 'text-amber-300 font-bold hover:text-amber-200'
+                    : 'text-white/60 hover:text-amber-300'
+                }`}
+              >
+                DNC ({skippedDncCount})
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveFilter('queued')}
                 className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
                   activeFilter === 'queued'
@@ -610,11 +735,12 @@ export function AutomationMonitorSection({
 
               {executionState.queue.length > 0 && (
                 <button
-                  onClick={handleExportLog}
-                  className="text-xs text-[#ff8c5a] hover:text-white flex items-center gap-1 font-medium bg-white/5 px-2 py-1 rounded-lg border border-white/10 cursor-pointer"
+                  onClick={handleExportDeliveryReportCsv}
+                  className="text-xs text-[#ff8c5a] hover:text-white flex items-center gap-1 font-medium bg-white/5 px-2.5 py-1 rounded-lg border border-white/10 cursor-pointer"
+                  title="Export full delivery status report CSV"
                 >
                   <Download className="w-3 h-3" />
-                  <span>Export CSV</span>
+                  <span>Export Delivery Report CSV</span>
                 </button>
               )}
             </div>
@@ -659,6 +785,11 @@ export function AutomationMonitorSection({
                             {item.imageUrl ? '📷 ' : ''}
                             {item.resolvedMessage}
                           </span>
+                          {item.messageId && (
+                            <span className="text-[9px] text-[#10b981]/70 block font-mono truncate mt-0.5" title={`Message ID: ${item.messageId}`}>
+                              ID: {item.messageId}
+                            </span>
+                          )}
                           {item.error && (
                             <span className="text-[10px] text-rose-400 block max-w-[180px] truncate mt-0.5">
                               ⚠️ {item.error}
@@ -682,10 +813,12 @@ export function AutomationMonitorSection({
                                   ? 'bg-[#f05a28]/20 text-[#ff8c5a] border-[#f05a28]/40 animate-pulse'
                                   : item.status === 'failed'
                                   ? 'bg-rose-500/20 text-rose-400 border-rose-500/40'
+                                  : item.status === 'skipped_dnc' || item.status === 'skipped'
+                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                                   : 'bg-[#0d2530] text-white/50 border-white/10'
                               }`}
                             >
-                              {item.status}
+                              {item.status === 'skipped_dnc' ? 'SKIPPED (DNC)' : item.status}
                             </span>
 
                             {/* Individual Retry button on failed rows */}

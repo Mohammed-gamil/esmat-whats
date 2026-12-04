@@ -15,7 +15,10 @@ function isPrismaUpToDate(client: PrismaClient | undefined): boolean {
 
 export function getPrisma(): PrismaClient {
   if (!globalForPrisma.prisma || !isPrismaUpToDate(globalForPrisma.prisma)) {
-    globalForPrisma.prisma = new PrismaClient();
+    const dbUrl = process.env.DATABASE_URL;
+    globalForPrisma.prisma = new PrismaClient(
+      dbUrl ? { datasources: { db: { url: dbUrl } } } : undefined
+    );
   }
   return globalForPrisma.prisma;
 }

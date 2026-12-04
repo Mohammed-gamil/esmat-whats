@@ -11,6 +11,46 @@ import { formatWhatsAppPhone } from './phone-formatter';
  * Matches: {{name}}, {name}, ${name}, {{اسم_العميل}}, {النتيجة}, {1}, {2}, etc.
  */
 const VARIABLE_REGEX = /(?:\$?\{\{|\$?\{)\s*([^{}\r\n]+?)\s*(?:\}\}|\})/g;
+const SPINTAX_INNER_REGEX = /(?<!\{)\{([^{}\r\n]*\|[^{}\r\n]*)\}(?!\})/g;
+
+/**
+ * Returns true if the template contains at least one {opt1|opt2} spintax block.
+ */
+export function hasSpintax(text: string): boolean {
+  if (!text) return false;
+  return new RegExp(SPINTAX_INNER_REGEX.source).test(text);
+}
+
+/**
+ * Resolves {opt1|opt2|opt3} spintax blocks (including nested blocks) with optional RNG.
+ */
+export function resolveSpintax(
+  text: string,
+  rng: () => number = Math.random
+): string {
+  if (!text) return '';
+  let result = text;
+  let guard = 0;
+  const regex = new RegExp(SPINTAX_INNER_REGEX.source, 'g');
+
+  while (regex.test(result) && guard < 12) {
+    guard += 1;
+    result = result.replace(
+      new RegExp(SPINTAX_INNER_REGEX.source, 'g'),
+      (_match, group: string) => {
+        const options = group.split('|');
+        const idx = Math.min(
+          options.length - 1,
+          Math.max(0, Math.floor(rng() * options.length))
+        );
+        return options[idx] ?? '';
+      }
+    );
+    regex.lastIndex = 0;
+  }
+
+  return result;
+}
 
 /**
  * Sanitizes variable key for matching (lowercasing, trimming spaces, normalizing Unicode).
@@ -33,7 +73,8 @@ export function extractVariables(text: string): string[] {
   while ((match = regex.exec(text)) !== null) {
     if (match[1]) {
       const cleanVar = match[1].trim();
-      if (cleanVar && !cleanVar.startsWith('#')) {
+      // Ignore spintax blocks like {Hello|Hi|Hey} so they aren't treated as missing CSV columns
+      if (cleanVar && !cleanVar.startsWith('#') && !cleanVar.includes('|')) {
         matches.add(cleanVar);
       }
     }
@@ -88,44 +129,63 @@ export function validateVariablesAgainstHeaders(
 }
 
 /**
- * Interpolates variables in a message text template using values from a CSV row.
+ * Interpolates variables in a message text template using values from a CSV row,
+ * then resolves any {opt1|opt2} spintax blocks so every recipient receives unique text.
  * Handles English, Arabic, dynamic headers, index-based variables ({1}, {2}), and missing fallbacks.
  */
-export function renderMessageTemplate(template: string, row: CsvRow): string {
+export function renderMessageTemplate(
+  template: string,
+  row: CsvRow,
+  rng: () => number = Math.random
+): string {
   if (!template) return '';
 
   const rowKeys = Object.keys(row).filter((k) => !k.startsWith('__'));
 
-  return template.replace(new RegExp(VARIABLE_REGEX.source, 'g'), (fullMatch, rawVarName) => {
-    const varName = String(rawVarName || '').trim();
-    if (!varName) return fullMatch;
+  const interpolated = template.replace(
+    new RegExp(VARIABLE_REGEX.source, 'g'),
+    (fullMatch, rawVarName) => {
+      const varName = String(rawVarName || '').trim();
+      if (!varName) return fullMatch;
 
-    // 1. Direct exact key match
-    if (row[varName] !== undefined && row[varName] !== null) {
-      return String(row[varName]);
-    }
+      // Preserve single-brace spintax blocks for the spintax pass below
+      if (
+        varName.includes('|') &&
+        !fullMatch.startsWith('{{') &&
+        !fullMatch.startsWith('${')
+      ) {
+        return fullMatch;
+      }
 
-    // 2. Normalized key match (handles Arabic & case-insensitive matching)
-    const targetNorm = normalizeKey(varName);
-    const matchingKey = rowKeys.find((k) => normalizeKey(k) === targetNorm);
-    if (matchingKey && row[matchingKey] !== undefined && row[matchingKey] !== null) {
-      return String(row[matchingKey]);
-    }
+      // 1. Direct exact key match
+      if (row[varName] !== undefined && row[varName] !== null) {
+        return String(row[varName]);
+      }
 
-    // 3. Numerical column index match ({1} -> 1st column, {2} -> 2nd column)
-    if (/^\d+$/.test(varName)) {
-      const colIdx = parseInt(varName, 10) - 1; // 1-based index to 0-based
-      if (colIdx >= 0 && colIdx < rowKeys.length) {
-        const keyAtIdx = rowKeys[colIdx];
-        if (row[keyAtIdx] !== undefined && row[keyAtIdx] !== null) {
-          return String(row[keyAtIdx]);
+      // 2. Normalized key match (handles Arabic & case-insensitive matching)
+      const targetNorm = normalizeKey(varName);
+      const matchingKey = rowKeys.find((k) => normalizeKey(k) === targetNorm);
+      if (matchingKey && row[matchingKey] !== undefined && row[matchingKey] !== null) {
+        return String(row[matchingKey]);
+      }
+
+      // 3. Numerical column index match ({1} -> 1st column, {2} -> 2nd column)
+      if (/^\d+$/.test(varName)) {
+        const colIdx = parseInt(varName, 10) - 1; // 1-based index to 0-based
+        if (colIdx >= 0 && colIdx < rowKeys.length) {
+          const keyAtIdx = rowKeys[colIdx];
+          if (row[keyAtIdx] !== undefined && row[keyAtIdx] !== null) {
+            return String(row[keyAtIdx]);
+          }
         }
       }
-    }
 
-    // 4. Fallback if not found in CSV row: return empty string if blank, or key name
-    return '';
-  });
+      // 4. Fallback if not found in CSV row: return empty string
+      return '';
+    }
+  );
+
+  return resolveSpintax(interpolated, rng);
 }
 
 /**

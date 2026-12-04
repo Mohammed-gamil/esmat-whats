@@ -1,0 +1,770 @@
+// WhatsApp AI Sales Agent — Single-EXE Electron Main Process
+// Runs the Next.js standalone server + the OpenWA gateway sidecar
+// from ONE Windows executable. No Node.js / Docker needed on the PC.
+//
+// Layout inside the packaged app (process.resourcesPath):
+//   standalone/server.js      <- Next.js production server (built)
+//   standalone/.next/static   <- Next.js static assets
+//   standalone/public         <- public assets
+//   standalone/prisma/        <- Prisma schema (for first-run db push)
+//   openwa/dist/main.js       <- OpenWA gateway sidecar (optional but bundled)
+//
+// Writable runtime data lives in %APPDATA%/<app>/ (app.getPath('userData')).
+
+// Handle Squirrel.Windows install/update/uninstall events (must be first).
+if (require('electron-squirrel-startup')) {
+  const { app } = require('electron');
+  app.quit();
+  process.exit(0);
+}
+
+const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell } = require('electron');
+const path = require('path');
+const http = require('http');
+const net = require('net');
+const crypto = require('crypto');
+const { spawn, execSync, execFileSync } = require('child_process');
+const fs = require('fs');
+const { LicenseManager } = require('./license/license-manager');
+const { DEFAULT_LICENSE_SERVER_URL } = require('./license/public-key');
+
+let licenseManager = null;
+let licenseHeartbeatTimer = null;
+
+let mainWindow = null;
+let tray = null;
+let nextServerProcess = null;
+let openwaProcess = null;
+let isQuitting = false;
+let notificationServer = null;
+let resolvedAppPort = parseInt(process.env.PORT || '3000', 10);
+
+const APP_PORT = parseInt(process.env.PORT || '3000', 10);
+const OPENWA_PORT = parseInt(process.env.OPENWA_PORT || '2785', 10);
+const NOTIFICATION_PORT = 39281;
+// Default gateway admin key. Must be >= 32 chars and not a known placeholder:
+// OpenWA refuses to boot in production (NODE_ENV=production) otherwise.
+const MASTER_KEY_DEFAULT = 'esmat-whatsapp-agent-default-master-key-2026';
+// whatsapp-web.js inject/auth budget for slow machines (default 30s). Raises
+// both the auth wait and the outer init deadline (auth + 30s), keeping the
+// navigation-retry affordable on low-resource Windows PCs (upstream #353).
+const WWEBJS_AUTH_TIMEOUT_MS = '120000';
+
+// ---------------------------------------------------------------------------
+// 0. Single instance lock — second launch just focuses the window
+// ---------------------------------------------------------------------------
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+  process.exit(0);
+}
+app.on('second-instance', () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 1. Paths: dev (repo) vs packaged (single exe resources)
+// ---------------------------------------------------------------------------
+function getAppPaths() {
+  const isPackaged = app.isPackaged;
+  // In packaged builds, forge extraResource puts these next to the exe resources.
+  const resourceRoot = isPackaged ? process.resourcesPath : process.cwd();
+  // Packaged layout uses the staged bundle (resources/openwa-bundle); in dev,
+  // run straight from ./openwa so no staging step is needed.
+  const openwaBase = fs.existsSync(path.join(resourceRoot, 'openwa', 'dist', 'main.js'))
+    ? 'openwa'
+    : 'openwa-bundle';
+  return {
+    isPackaged,
+    resourceRoot,
+    standaloneDir: path.join(resourceRoot, 'standalone'),
+    standaloneServer: path.join(resourceRoot, 'standalone', 'server.js'),
+    openwaDir: path.join(resourceRoot, openwaBase),
+    openwaEntry: path.join(resourceRoot, openwaBase, 'dist', 'main.js'),
+    prismaSchema: path.join(resourceRoot, 'standalone', 'prisma', 'schema.prisma'),
+    prismaSchemaFallback: path.join(resourceRoot, 'prisma', 'schema.prisma'),
+    iconPng: path.join(resourceRoot, 'public', 'icon.png'),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 2. Writable SQLite database in userData (works without admin rights)
+// ---------------------------------------------------------------------------
+function syncPrismaSchema(dbPath, resourceRoot, prismaSchema, prismaSchemaFallback) {
+  const schemaPath = fs.existsSync(prismaSchema)
+    ? prismaSchema
+    : fs.existsSync(prismaSchemaFallback)
+    ? prismaSchemaFallback
+    : null;
+  if (!schemaPath) return false;
+
+  const prismaCli = path.join(resourceRoot, 'node_modules', 'prisma', 'build', 'index.js');
+  const standalonePrismaCli = path.join(
+    resourceRoot, 'standalone', 'node_modules', 'prisma', 'build', 'index.js'
+  );
+  const cli = fs.existsSync(prismaCli)
+    ? prismaCli
+    : fs.existsSync(standalonePrismaCli)
+    ? standalonePrismaCli
+    : null;
+  if (!cli) return false;
+
+  execFileSync(
+    process.execPath,
+    [cli, 'db', 'push', `--schema=${schemaPath}`, '--skip-generate'],
+    {
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: '1',
+        DATABASE_URL: `file:${dbPath}`,
+      },
+      stdio: 'ignore',
+      timeout: 120000,
+      windowsHide: true,
+    }
+  );
+  return true;
+}
+
+function computeSchemaMarker(prismaSchema, prismaSchemaFallback) {
+  const appVer = app.getVersion();
+  const schemaPath = fs.existsSync(prismaSchema)
+    ? prismaSchema
+    : fs.existsSync(prismaSchemaFallback)
+    ? prismaSchemaFallback
+    : null;
+  if (!schemaPath) return appVer;
+  try {
+    const hash = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(schemaPath))
+      .digest('hex')
+      .slice(0, 12);
+    return `${appVer}:${hash}`;
+  } catch {
+    return appVer;
+  }
+}
+
+function setupUserDataDatabase() {
+  const userDataPath = app.getPath('userData');
+  const dbDir = path.join(userDataPath, 'database');
+  if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true });
+
+  const dbPath = path.join(dbDir, 'whatsapp_sales_agent.db');
+  const markerPath = path.join(dbDir, '.schema-version');
+  process.env.DATABASE_URL = `file:${dbPath}`;
+  console.log(`[Database] SQLite at ${dbPath}`);
+
+  const { resourceRoot, prismaSchema, prismaSchemaFallback } = getAppPaths();
+  const currentMarker = computeSchemaMarker(prismaSchema, prismaSchemaFallback);
+
+  // First launch or empty database: copy the bundled database template or push schema.
+  const needsInit = !fs.existsSync(dbPath) || fs.statSync(dbPath).size === 0;
+  if (needsInit) {
+    const dbTemplateCandidates = [
+      path.join(resourceRoot, 'standalone', 'prisma', 'dev.db'),
+      path.join(resourceRoot, 'prisma', 'dev.db'),
+      path.join(__dirname, '..', 'prisma', 'dev.db'),
+    ];
+    const templatePath = dbTemplateCandidates.find((c) => {
+      try { return fs.existsSync(c) && fs.statSync(c).size > 0; } catch { return false; }
+    });
+
+    if (templatePath) {
+      console.log(`[Database] Initializing database from template: ${templatePath}`);
+      try {
+        fs.copyFileSync(templatePath, dbPath);
+        console.log('[Database] Database initialized from template successfully.');
+      } catch (copyErr) {
+        console.warn('[Database] Failed to copy template:', copyErr.message);
+      }
+    }
+
+    console.log('[Database] Ensuring Prisma schema is synced...');
+    try {
+      if (syncPrismaSchema(dbPath, resourceRoot, prismaSchema, prismaSchemaFallback)) {
+        fs.writeFileSync(markerPath, currentMarker);
+        console.log('[Database] Schema synced.');
+      }
+    } catch (err) {
+      console.warn('[Database] Schema sync warning:', err.message);
+    }
+  } else {
+    // Existing database: run `prisma db push --skip-generate` when app version/schema changes
+    let savedMarker = '';
+    try {
+      if (fs.existsSync(markerPath)) {
+        savedMarker = fs.readFileSync(markerPath, 'utf-8').trim();
+      }
+    } catch { /* ignore */ }
+
+    if (savedMarker !== currentMarker) {
+      console.log(`[Database] Schema/version upgrade detected (${savedMarker || 'none'} -> ${currentMarker}). Migrating existing SQLite DB...`);
+      try {
+        fs.copyFileSync(dbPath, `${dbPath}.bak`);
+      } catch (bakErr) {
+        console.warn('[Database] Pre-migration backup warning:', bakErr.message);
+      }
+      try {
+        if (syncPrismaSchema(dbPath, resourceRoot, prismaSchema, prismaSchemaFallback)) {
+          fs.writeFileSync(markerPath, currentMarker);
+          console.log('[Database] Existing database migrated cleanly.');
+        }
+      } catch (err) {
+        console.warn('[Database] Existing DB migration warning:', err.message);
+      }
+    }
+  }
+  return dbPath;
+}
+
+// ---------------------------------------------------------------------------
+// 3. Port helpers — pick a free port if the default is taken
+// ---------------------------------------------------------------------------
+function isPortFree(port, host = '127.0.0.1') {
+  return new Promise((resolve) => {
+    const tester = net.createServer()
+      .once('error', () => resolve(false))
+      .once('listening', () => tester.once('close', () => resolve(true)).close())
+      .listen(port, host);
+  });
+}
+
+async function resolvePort(preferred) {
+  if (await isPortFree(preferred)) return preferred;
+  console.warn(`[Ports] Port ${preferred} busy — searching for a free one...`);
+  for (let p = preferred + 1; p < preferred + 50; p++) {
+    if (await isPortFree(p)) {
+      console.log(`[Ports] Using ${p} instead of ${preferred}.`);
+      return p;
+    }
+  }
+  return preferred; // last resort: let the server report the conflict
+}
+
+function waitForServer(url, timeoutMs = 90000) {
+  const startTime = Date.now();
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      const req = http.get(url, (res) => {
+        res.resume();
+        if (res.statusCode >= 200 && res.statusCode < 500) resolve(true);
+        else retry();
+      });
+      req.on('error', retry);
+      req.setTimeout(2000, () => { req.destroy(); retry(); });
+    };
+    const retry = () => {
+      if (Date.now() - startTime > timeoutMs) reject(new Error(`Timed out waiting for ${url}`));
+      else setTimeout(check, 600);
+    };
+    check();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 4. Backend services: OpenWA sidecar + Next.js standalone server
+// ---------------------------------------------------------------------------
+async function startBackendServices(appPort, openwaPort) {
+  setupUserDataDatabase();
+  const paths = getAppPaths();
+  const userDataPath = app.getPath('userData');
+
+  const baseEnv = {
+    ...process.env,
+    NODE_ENV: 'production',
+    NEXT_TELEMETRY_DISABLED: '1',
+    ELECTRON_DESKTOP: 'true',
+  };
+
+  // Point the Electron process & child services at the resolved OpenWA port BEFORE launching services
+  if (fs.existsSync(paths.openwaEntry)) {
+    if (!process.env.OPENWA_URL) {
+      process.env.OPENWA_URL = `http://127.0.0.1:${openwaPort}`;
+    }
+    if (!process.env.OPENWA_GATEWAY_URL) {
+      process.env.OPENWA_GATEWAY_URL = `http://127.0.0.1:${openwaPort}`;
+    }
+  }
+
+  // ---- 4a. OpenWA gateway sidecar (bundled) ----
+  // Writable runtime dir so session/auth data survives updates and needs no admin.
+  const openwaRuntime = path.join(userDataPath, 'openwa-runtime');
+  for (const sub of [
+    '',
+    'data',
+    '.wwebjs_auth',
+    '.wwebjs_cache',
+    path.join('data', 'sessions'),
+    path.join('data', 'baileys'),
+    path.join('data', 'media'),
+    path.join('data', 'plugins'),
+  ]) {
+    const d = path.join(openwaRuntime, sub);
+    if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
+  }
+
+  if (fs.existsSync(paths.openwaEntry)) {
+    console.log(`[OpenWA] Launching bundled gateway on port ${openwaPort}...`);
+    try {
+      // Reap browsers orphaned by a previous crash/kill before the sidecar
+      // boots, so no new launch contends on stale profile locks.
+      reapStaleSessionBrowsers(openwaRuntime, path.join(userDataPath, 'logs'));
+      // Chromium is only needed by the whatsapp-web.js engine (opt-in); the
+      // default Baileys engine links browser-free. Still resolve it so an
+      // explicit PUPPETEER_EXECUTABLE_PATH / engine switch keeps working.
+      const engineType = process.env.ENGINE_TYPE || process.env.OPENWA_ENGINE || 'baileys';
+      const bundledChrome = process.env.PUPPETEER_EXECUTABLE_PATH || findBundledChrome(paths.openwaDir);
+      if (engineType === 'whatsapp-web.js') {
+        if (bundledChrome) console.log(`[OpenWA] Using Chromium at ${bundledChrome}`);
+        else console.warn('[OpenWA] No bundled Chromium found — whatsapp-web.js sessions need PUPPETEER_EXECUTABLE_PATH.');
+      } else {
+        console.log('[OpenWA] Engine: baileys (browser-free, no Chromium needed)');
+      }
+      // Child stdio goes to log FILES (never a pipe to this GUI process, which
+      // has no console to drain it) — see userData/logs/openwa-sidecar.*.log.
+      const openwaOut = openLogFile(path.join(userDataPath, 'logs'), 'openwa-sidecar.log');
+      const openwaErr = openLogFile(path.join(userDataPath, 'logs'), 'openwa-sidecar.error.log');
+
+      // Crucial: CWD must be paths.openwaDir (same drive as dist code) so TypeORM
+      // entity globs resolve without Windows cross-drive mismatches. Explicit
+      // paths ensure writable DBs, sessions, and media live in userData openwaRuntime.
+      openwaProcess = spawn(process.execPath, [paths.openwaEntry], {
+        cwd: paths.openwaDir,
+        env: {
+          ...baseEnv,
+          ELECTRON_RUN_AS_NODE: '1',
+          PORT: String(openwaPort),
+          API_PORT: String(openwaPort),
+          API_MASTER_KEY: process.env.OPENWA_API_KEY || process.env.API_MASTER_KEY || MASTER_KEY_DEFAULT,
+          ...(bundledChrome ? { PUPPETEER_EXECUTABLE_PATH: bundledChrome } : {}),
+          DATABASE_TYPE: 'sqlite',
+          DATABASE_NAME: path.join(openwaRuntime, 'data', 'openwa.sqlite'),
+          MAIN_DATABASE_NAME: path.join(openwaRuntime, 'data', 'main.sqlite'),
+          SESSION_DATA_PATH: path.join(openwaRuntime, 'data', 'sessions'),
+          BAILEYS_AUTH_DIR: path.join(openwaRuntime, 'data', 'baileys'),
+          STORAGE_LOCAL_PATH: path.join(openwaRuntime, 'data', 'media'),
+          PLUGINS_DIR: path.join(openwaRuntime, 'data', 'plugins'),
+          DATABASE_SYNCHRONIZE: 'false',
+          AUTO_START_SESSIONS: 'true',
+          SIMULATE_TYPING: 'true',
+          // Browser-free engine by default. The Chromium/whatsapp-web.js engine spawns a
+          // full Chrome + WhatsApp Web page and links over CDP, which fails on low-resource
+          // or Defender-scanned Windows machines ("Execution context was destroyed" races
+          // during session start). Baileys links over the raw WhatsApp WebSocket protocol:
+          // no Chromium, no profile locks, QR in ~10s. Set ENGINE_TYPE=whatsapp-web.js to opt back in.
+          ENGINE_TYPE: process.env.ENGINE_TYPE || process.env.OPENWA_ENGINE || 'baileys',
+          WWEBJS_WEB_VERSION: process.env.WWEBJS_WEB_VERSION || 'off',
+          WWEBJS_AUTH_TIMEOUT_MS: process.env.WWEBJS_AUTH_TIMEOUT_MS || WWEBJS_AUTH_TIMEOUT_MS,
+          WEBHOOK_SSRF_PROTECT: 'false',
+          SSRF_ALLOWED_HOSTS: '127.0.0.1,localhost',
+          CORS_ORIGINS: `http://127.0.0.1:${appPort},http://localhost:${appPort}`,
+          PUPPETEER_ARGS: process.env.PUPPETEER_ARGS || '--no-sandbox,--disable-setuid-sandbox,--disable-gpu,--disable-dev-shm-usage,--no-first-run,--no-zygote,--disable-extensions,--disable-blink-features=AutomationControlled,--enable-features=QuotaUnlimitedPoolSize,--disk-cache-size=104857600,--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
+        },
+        stdio: ['ignore', openwaOut, openwaErr],
+        windowsHide: true,
+      });
+      openwaProcess.on('error', (e) => console.error(`[OpenWA] spawn error: ${e.message}`));
+      openwaProcess.on('exit', (code) => console.log(`[OpenWA] exited with code ${code} (see logs/openwa-sidecar.error.log)`));
+    } catch (e) {
+      console.warn('[OpenWA] Could not start sidecar:', e.message);
+      openwaProcess = null;
+    }
+  } else {
+    console.log('[OpenWA] No bundled gateway found — app will use OPENWA_URL from settings (external gateway).');
+  }
+
+  // ---- 4b. Next.js standalone server ----
+  // Packaged: run the bundled standalone/server.js. Dev: assume `npm run dev` is running.
+  if (!paths.isPackaged) {
+    console.log('[Next.js] Dev mode — expecting `npm run dev` on port', appPort);
+    return;
+  }
+  if (!fs.existsSync(paths.standaloneServer)) {
+    throw new Error(`Standalone server not found at ${paths.standaloneServer}. Rebuild the installer.`);
+  }
+  console.log('[Next.js] Launching bundled production server...');
+  const apiKey = process.env.OPENWA_API_KEY || process.env.API_MASTER_KEY || MASTER_KEY_DEFAULT;
+  const nextOut = openLogFile(path.join(userDataPath, 'logs'), 'nextjs.log');
+  const nextErr = openLogFile(path.join(userDataPath, 'logs'), 'nextjs.error.log');
+  nextServerProcess = spawn(process.execPath, [paths.standaloneServer], {
+    cwd: paths.standaloneDir,
+    env: {
+      ...baseEnv,
+      ELECTRON_RUN_AS_NODE: '1',
+      PORT: String(appPort),
+      HOSTNAME: '127.0.0.1',
+      OPENWA_URL: `http://127.0.0.1:${openwaPort}`,
+      OPENWA_GATEWAY_URL: `http://127.0.0.1:${openwaPort}`,
+      OPENWA_API_KEY: apiKey,
+      API_MASTER_KEY: apiKey,
+      WHATSAPP_WEBHOOK_URL: `http://127.0.0.1:${appPort}/api/whatsapp/webhook`,
+      LICENSE_DATA_DIR: userDataPath,
+      LICENSE_SERVER_URL: process.env.LICENSE_SERVER_URL || DEFAULT_LICENSE_SERVER_URL,
+    },
+    stdio: ['ignore', nextOut, nextErr],
+    windowsHide: true,
+  });
+  nextServerProcess.on('error', (e) => console.error(`[Next.js] spawn error: ${e.message}`));
+  nextServerProcess.on('exit', (code) => console.log(`[Next.js] exited with code ${code} (see logs/nextjs.error.log)`));
+}
+
+// ---------------------------------------------------------------------------
+// 5. Notification bridge (Next.js -> native Windows toast)
+// ---------------------------------------------------------------------------
+function startNotificationServer() {
+  notificationServer = http.createServer((req, res) => {
+    if (req.method === 'POST' && req.url === '/notify') {
+      let body = '';
+      req.on('data', (c) => { body += c; });
+      req.on('end', () => {
+        try {
+          const payload = JSON.parse(body);
+          showNativeNotification(payload.title || 'WhatsApp Sales Agent', payload.body || '', payload.type);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true }));
+        } catch (e) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: e.message }));
+        }
+      });
+    } else { res.writeHead(404); res.end(); }
+  });
+  notificationServer.listen(NOTIFICATION_PORT, '127.0.0.1', () => {
+    console.log(`[Notifications] Bridge on 127.0.0.1:${NOTIFICATION_PORT}`);
+  });
+  notificationServer.on('error', (err) => console.warn('[Notifications] Bridge error:', err.message));
+}
+
+function resolveIcon() {
+  const paths = getAppPaths();
+  const candidates = [
+    paths.iconPng,
+    path.join(__dirname, '..', 'public', 'icon.png'),
+    path.join(process.resourcesPath, 'public', 'icon.png'),
+  ];
+  for (const c of candidates) {
+    try { if (fs.existsSync(c)) return c; } catch { /* ignore */ }
+  }
+  return undefined;
+}
+
+// Locate the Chromium bundled by the installer (openwa/.chrome), e.g.
+// resources/openwa/.chrome/chrome/win64-150.0.7871.24/chrome-win64/chrome.exe.
+// Returns the executable path or null when nothing is bundled.
+function findBundledChrome(openwaDir) {
+  const chromeRoot = path.join(openwaDir, '.chrome');
+  try {
+    if (!fs.existsSync(chromeRoot)) return null;
+    const stack = [chromeRoot];
+    while (stack.length) {
+      const dir = stack.pop();
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) stack.push(full);
+        else if (/^chrome(\.exe)?$/i.test(entry.name)) return full;
+      }
+    }
+  } catch { /* best-effort: no bundled browser */ }
+  return null;
+}
+
+// Open a log file for append. Child stdio wired to files can never apply
+// backpressure to the parent (a GUI app with no console), and the files are
+// the only record when a sidecar fails — see %APPDATA%/<app>/logs.
+function openLogFile(logsDir, name) {
+  if (!fs.existsSync(logsDir)) fs.mkdirSync(logsDir, { recursive: true });
+  return fs.openSync(path.join(logsDir, name), 'a');
+}
+
+// Kill Chromium processes left over from a crash/kill whose profile lives
+// under our runtime dir, and drop their stale Singleton lock files. A new
+// browser launched into a locked profile collides on LevelDB locks and dies
+// with "Execution context was destroyed" — an unrecoverable session failure.
+// Only touches browsers using OUR runtime path; the user's own Chrome is left
+// alone. Runs before the sidecar spawns (no gateway owns those browsers yet).
+function reapStaleSessionBrowsers(openwaRuntime, logsDir) {
+  // 1. Kill stale browsers by profile path (Windows only: WMI query).
+  if (process.platform === 'win32') {
+    try {
+      const psScript = [
+        'param([string]$RuntimeDir)',
+        "$esc = $RuntimeDir.Replace('[', '`[').Replace(']', '`]')",
+        "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" -ErrorAction SilentlyContinue |",
+        '  Where-Object { $_.CommandLine -like \"*$esc*\" } |',
+        '  Stop-Process -Force -ErrorAction SilentlyContinue',
+      ].join('\r\n');
+      const scriptPath = path.join(logsDir, 'reap-browsers.ps1');
+      if (!fs.existsSync(logsDir)) fs.mkdirSync(logsDir, { recursive: true });
+      fs.writeFileSync(scriptPath, psScript);
+      execFileSync(
+        'powershell',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-RuntimeDir', openwaRuntime],
+        { stdio: 'ignore', timeout: 30000, windowsHide: true }
+      );
+    } catch { /* best-effort: WMI/powershell unavailable */ }
+  }
+  // 2. Drop stale Singleton lock files and corrupt wa-web-cache so the next launch never contends.
+  try {
+    const sessionsDir = path.join(openwaRuntime, 'data', 'sessions');
+    if (fs.existsSync(sessionsDir)) {
+      const waWebCache = path.join(sessionsDir, '.wa-web-cache');
+      if (fs.existsSync(waWebCache)) {
+        try { fs.rmSync(waWebCache, { recursive: true, force: true }); } catch { /* ignore */ }
+      }
+      for (const entry of fs.readdirSync(sessionsDir)) {
+        for (const lock of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) {
+          try {
+            fs.rmSync(path.join(sessionsDir, entry, lock), { force: true });
+          } catch { /* keep going */ }
+        }
+      }
+    }
+  } catch { /* best-effort */ }
+}
+
+function showNativeNotification(title, body, type = 'info') {
+  if (!Notification.isSupported()) return;
+  const notif = new Notification({
+    title: title || 'WhatsApp AI Sales Agent',
+    body,
+    icon: resolveIcon(),
+    urgency: type === 'urgent' ? 'critical' : 'normal',
+  });
+  notif.on('click', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+  notif.show();
+}
+
+// ---------------------------------------------------------------------------
+// 6. Window + tray
+// ---------------------------------------------------------------------------
+function createWindow(appPort) {
+  mainWindow = new BrowserWindow({
+    width: 1360,
+    height: 900,
+    minWidth: 1080,
+    minHeight: 720,
+    title: 'WhatsApp AI Sales Agent',
+    icon: resolveIcon(),
+    backgroundColor: '#0f172a',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: false,
+      devTools: !app.isPackaged,
+    },
+  });
+
+  if (app.isPackaged) {
+    mainWindow.webContents.on('before-input-event', (event, input) => {
+      const key = (input.key || '').toLowerCase();
+      if (
+        key === 'f12' ||
+        ((input.control || input.meta) && input.shift && (key === 'i' || key === 'j' || key === 'c'))
+      ) {
+        event.preventDefault();
+      }
+    });
+    mainWindow.webContents.on('devtools-opened', () => {
+      mainWindow.webContents.closeDevTools();
+    });
+  }
+
+  mainWindow.loadURL(`http://127.0.0.1:${appPort}`);
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  // Minimize to tray instead of quitting (background engine keeps running).
+  mainWindow.on('close', (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      mainWindow.hide();
+      try {
+        tray?.displayBalloon?.({
+          title: 'WhatsApp AI Agent',
+          content: 'Minimized to system tray. The WhatsApp engine keeps running in the background.',
+        });
+      } catch { /* balloon is best-effort */ }
+    }
+  });
+}
+
+function setupTray(appPort) {
+  const dir = path.dirname(resolveIcon() || path.join(__dirname, '..', 'public', 'icon.png'));
+  const trayIcon = fs.existsSync(path.join(dir, 'tray-icon.png'))
+    ? path.join(dir, 'tray-icon.png')
+    : resolveIcon();
+  if (!trayIcon || !fs.existsSync(trayIcon)) {
+    console.warn('[Tray] No tray icon found — running without tray.');
+    return;
+  }
+  tray = new Tray(trayIcon);
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: 'Open WhatsApp Agent Dashboard',
+      click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } },
+    },
+    {
+      label: 'Open in Browser',
+      click: () => { shell.openExternal(`http://127.0.0.1:${appPort}`); },
+    },
+    { type: 'separator' },
+    {
+      label: 'Start with Windows',
+      type: 'checkbox',
+      checked: app.getLoginItemSettings().openAtLogin,
+      click: (menuItem) => {
+        app.setLoginItemSettings({ openAtLogin: menuItem.checked, openAsHidden: true });
+      },
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit WhatsApp Agent',
+      click: () => { isQuitting = true; app.quit(); },
+    },
+  ]);
+  tray.setToolTip('WhatsApp AI Sales Agent (Running)');
+  tray.setContextMenu(contextMenu);
+  tray.on('double-click', () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } });
+}
+
+// ---------------------------------------------------------------------------
+// 7. Cleanup
+// ---------------------------------------------------------------------------
+function killProcessTree(pid) {
+  if (!pid) return;
+  try {
+    if (process.platform === 'win32') execSync(`taskkill /pid ${pid} /f /t`, { stdio: 'ignore' });
+    else process.kill(-pid, 'SIGKILL');
+  } catch {
+    try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+  }
+}
+
+function cleanupChildProcesses() {
+  console.log('[App] Cleaning up backend processes...');
+  if (licenseHeartbeatTimer) { clearInterval(licenseHeartbeatTimer); licenseHeartbeatTimer = null; }
+  if (notificationServer) { try { notificationServer.close(); } catch { /* ignore */ } }
+  if (nextServerProcess?.pid) { killProcessTree(nextServerProcess.pid); nextServerProcess = null; }
+  if (openwaProcess?.pid) { killProcessTree(openwaProcess.pid); openwaProcess = null; }
+}
+
+// ---------------------------------------------------------------------------
+// 8. IPC + License Management
+// ---------------------------------------------------------------------------
+function getLicenseManager() {
+  if (!licenseManager) {
+    licenseManager = new LicenseManager(app.getPath('userData'));
+  }
+  return licenseManager;
+}
+
+ipcMain.on('notify', (_event, { title, body, type }) => showNativeNotification(title, body, type));
+ipcMain.handle('get-app-info', () => ({
+  version: app.getVersion(),
+  name: app.getName(),
+  userData: app.getPath('userData'),
+  isPackaged: app.isPackaged,
+  openwaBundled: fs.existsSync(getAppPaths().openwaEntry),
+}));
+ipcMain.handle('license:get-status', async () => getLicenseManager().getStatus());
+ipcMain.handle('license:activate', async (_event, { licenseKey, serverUrl }) =>
+  getLicenseManager().activate(licenseKey, serverUrl, app.getVersion())
+);
+ipcMain.handle('license:refresh', async () =>
+  getLicenseManager().verifyOnline(app.getVersion())
+);
+ipcMain.handle('license:deactivate', async () =>
+  getLicenseManager().deactivate()
+);
+
+// ---------------------------------------------------------------------------
+// 9. Lifecycle — one exe starts everything
+// ---------------------------------------------------------------------------
+app.whenReady().then(async () => {
+  startNotificationServer();
+
+  const appPort = await resolvePort(APP_PORT);
+  const openwaPort = await resolvePort(OPENWA_PORT);
+  resolvedAppPort = appPort;
+
+  try {
+    await startBackendServices(appPort, openwaPort);
+  } catch (err) {
+    console.error('[Error] Backend startup failed:', err.message);
+    dialog.showErrorBox('Startup Failed',
+      `Could not start the WhatsApp Agent background server:\n${err.message}`);
+    app.quit();
+    return;
+  }
+
+  try {
+    const checks = [waitForServer(`http://127.0.0.1:${appPort}`)];
+    if (openwaProcess) {
+      checks.push(
+        waitForServer(`http://127.0.0.1:${openwaPort}`, 90000).catch((e) => {
+          console.warn('[OpenWA] Gateway initial wait timeout, continuing:', e.message);
+        })
+      );
+    }
+    await Promise.all(checks);
+    createWindow(appPort);
+    setupTray(appPort);
+
+    try {
+      const { initAutoUpdater } = require('./updater');
+      initAutoUpdater(mainWindow);
+    } catch (e) {
+      console.warn('[AutoUpdater] Disabled:', e.message);
+    }
+
+    // Silent background license verification on startup and every 6 hours
+    getLicenseManager().verifyOnline(app.getVersion()).then((status) => {
+      mainWindow?.webContents?.send('license-status', status);
+    }).catch(() => {});
+    licenseHeartbeatTimer = setInterval(() => {
+      getLicenseManager().verifyOnline(app.getVersion()).then((status) => {
+        mainWindow?.webContents?.send('license-status', status);
+      }).catch(() => {});
+    }, 6 * 60 * 60 * 1000);
+    if (licenseHeartbeatTimer.unref) licenseHeartbeatTimer.unref();
+  } catch (err) {
+    console.error('[Error] Server startup timeout:', err.message);
+    const choice = dialog.showMessageBoxSync({
+      type: 'error',
+      title: 'Startup Failed',
+      message: `The dashboard did not start in time.\n${err.message}`,
+      buttons: ['Retry', 'Quit'],
+      defaultId: 0,
+    });
+    if (choice === 0) {
+      isQuitting = true;
+      app.relaunch();
+      app.quit();
+    } else {
+      app.quit();
+    }
+  }
+});
+
+app.on('before-quit', () => { isQuitting = true; cleanupChildProcesses(); });
+app.on('window-all-closed', () => { /* stay alive in tray */ });
+app.on('activate', () => {
+  if (BrowserWindow.getAllWindows().length === 0) createWindow(resolvedAppPort);
+  else if (mainWindow) mainWindow.show();
+});

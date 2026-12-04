@@ -7,9 +7,36 @@ import {
 } from '@/types/automation';
 import { formatWhatsAppPhone } from '@/lib/phone-formatter';
 import { WhatsAppService } from './whatsapp-service';
-import { getKv } from '@/lib/redis';
+import { prisma } from '@/lib/prisma';
+import { isDnc } from '@/lib/dnc-store';
+import {
+  MIN_DELAY_SECONDS,
+  computeJitterDelaySeconds,
+  validateAndSanitizeDelay,
+  validateAndSanitizeDelayRange,
+} from '@/lib/automation-engine';
+import { hasSpintax, resolveSpintax } from '@/lib/template-engine';
 
-const KV_STATE_KEY = 'wa:csv_automation:state';
+const CAMPAIGN_JOB_ID = 'default';
+const CONNECTED_STATUSES = new Set(['ready', 'working', 'connected', 'authenticated']);
+
+function isSessionConnected(session: any): boolean {
+  const status = String(session?.status || '').toLowerCase();
+  return CONNECTED_STATUSES.has(status);
+}
+
+interface PersistedCampaignPayload extends AutomationExecutionState {
+  delaySettings?: DelaySettings;
+  defaultCountryCode?: string;
+  simulateTyping?: boolean;
+  sessionId?: string;
+  scheduledAt?: string;
+}
+
+export interface StartRunnerOptions {
+  sessionId?: string;
+  scheduledAt?: string;
+}
 
 export class CsvAutomationRunner {
   private static instance: CsvAutomationRunner | null = null;
@@ -20,6 +47,7 @@ export class CsvAutomationRunner {
     totalRecipients: 0,
     sentCount: 0,
     failedCount: 0,
+    skippedDncCount: 0,
     remainingSecondsForNext: 0,
     queue: [],
     logs: [],
@@ -29,19 +57,26 @@ export class CsvAutomationRunner {
     delaySeconds: 30,
     delayMinutes: 0.5,
     customSeconds: 30,
+    minDelaySeconds: 25,
+    maxDelaySeconds: 35,
+    batchPauseEvery: 25,
+    batchPauseMinutes: 5,
   };
 
   private defaultCountryCode: string = '20';
   private simulateTyping: boolean = true;
+  private sessionId?: string;
+  private scheduledAt?: string;
 
   private runId: number = 0;
   private isPaused: boolean = false;
   private isStopped: boolean = false;
   private initialized: boolean = false;
+  private loadPromise: Promise<void> | null = null;
+  private recentSendTimestamps: number[] = [];
+  private sleepCancelers: Set<() => void> = new Set();
 
-  private constructor() {
-    this.loadStateFromKv().catch(() => {});
-  }
+  private constructor() {}
 
   public static getInstance(): CsvAutomationRunner {
     if (!CsvAutomationRunner.instance) {
@@ -50,41 +85,215 @@ export class CsvAutomationRunner {
     return CsvAutomationRunner.instance;
   }
 
-  private async loadStateFromKv(): Promise<void> {
+  public static resetInstanceForTesting(): void {
+    if (CsvAutomationRunner.instance) {
+      CsvAutomationRunner.instance.runId += 1;
+      CsvAutomationRunner.instance.isStopped = true;
+      CsvAutomationRunner.instance.cancelActiveSleeps();
+    }
+    CsvAutomationRunner.instance = null;
+  }
+
+  private cancelActiveSleeps(): void {
+    for (const cancel of this.sleepCancelers) {
+      cancel();
+    }
+    this.sleepCancelers.clear();
+  }
+
+  private waitOneSecondOrCancel(): Promise<void> {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        this.sleepCancelers.delete(finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, 1000);
+      if (typeof timer.unref === 'function') timer.unref();
+      this.sleepCancelers.add(finish);
+    });
+  }
+
+  private async loadState(): Promise<void> {
+    if (this.initialized) return;
+    if (!this.loadPromise) {
+      this.loadPromise = this.performLoadState().finally(() => {
+        this.loadPromise = null;
+      });
+    }
+    await this.loadPromise;
+  }
+
+  private async performLoadState(): Promise<void> {
     if (this.initialized) return;
     this.initialized = true;
     try {
-      const kv = await getKv();
-      const raw = await kv.get(KV_STATE_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw);
-        if (saved && saved.queue && Array.isArray(saved.queue)) {
-          // If server was restarted while running, mark as paused so user can resume
-          if (saved.status === 'running') {
+      const job = await prisma.campaignJob.findUnique({
+        where: { id: CAMPAIGN_JOB_ID },
+      });
+
+      if (job && job.stateJson) {
+        const saved = JSON.parse(job.stateJson) as PersistedCampaignPayload;
+        if (saved && Array.isArray(saved.queue)) {
+          let recoveredFromCrash = false;
+
+          // Crash recovery: if server restarted while running/scheduled, pause cleanly and requeue in-flight items
+          if (saved.status === 'running' || saved.status === 'scheduled') {
             saved.status = 'paused';
             saved.remainingSecondsForNext = 0;
+            recoveredFromCrash = true;
           }
-          this.state = saved;
+
+          saved.queue = saved.queue.map((item) =>
+            item.status === 'sending' ? { ...item, status: 'queued' } : item
+          );
+
+          this.state = {
+            status: saved.status || 'idle',
+            currentIndex: saved.currentIndex || 0,
+            totalRecipients: saved.queue.length,
+            sentCount: saved.queue.filter((q) => q.status === 'sent').length,
+            failedCount: saved.queue.filter((q) => q.status === 'failed').length,
+            skippedDncCount: saved.queue.filter((q) => q.status === 'skipped_dnc').length,
+            remainingSecondsForNext: saved.remainingSecondsForNext || 0,
+            queue: saved.queue,
+            logs: Array.isArray(saved.logs) ? saved.logs : [],
+            sessionId: saved.sessionId || job.sessionId || undefined,
+            scheduledAt:
+              saved.scheduledAt ||
+              (job.scheduledAt ? job.scheduledAt.toISOString() : undefined),
+            startedAt: saved.startedAt,
+            completedAt: saved.completedAt,
+          };
+
           if (saved.delaySettings) {
-            this.delaySettings = saved.delaySettings;
+            this.delaySettings = this.sanitizeDelaySettings(saved.delaySettings);
+          }
+          if (saved.defaultCountryCode) {
+            this.defaultCountryCode = saved.defaultCountryCode;
+          }
+          if (typeof saved.simulateTyping === 'boolean') {
+            this.simulateTyping = saved.simulateTyping;
+          }
+          this.sessionId = this.state.sessionId;
+          this.scheduledAt = this.state.scheduledAt;
+
+          // Seed recent hourly send timestamps from persisted queue
+          const oneHourAgo = Date.now() - 3600_000;
+          this.recentSendTimestamps = this.state.queue
+            .filter((q) => q.status === 'sent' && q.sentAt)
+            .map((q) => new Date(q.sentAt!).getTime())
+            .filter((ts) => Number.isFinite(ts) && ts >= oneHourAgo);
+
+          if (recoveredFromCrash) {
+            this.addLog(
+              'warning',
+              '🔄 Recovered campaign checkpoint from SQLite after restart. Any in-flight items were reset to queued; click Resume to continue.'
+            );
+            await this.persistState();
           }
         }
       }
     } catch (e) {
-      console.warn('[CsvAutomationRunner] failed to load state from KV:', e);
+      console.warn('[CsvAutomationRunner] failed to load state from SQLite CampaignJob:', e);
     }
   }
 
   private async persistState(): Promise<void> {
     try {
-      const kv = await getKv();
-      const toSave = {
+      const toSave: PersistedCampaignPayload = {
         ...this.state,
+        sessionId: this.sessionId,
+        scheduledAt: this.scheduledAt,
         delaySettings: this.delaySettings,
+        defaultCountryCode: this.defaultCountryCode,
+        simulateTyping: this.simulateTyping,
       };
-      await kv.set(KV_STATE_KEY, JSON.stringify(toSave));
+      const serialized = JSON.stringify(toSave);
+      const parsedSchedule =
+        this.scheduledAt && !isNaN(Date.parse(this.scheduledAt))
+          ? new Date(this.scheduledAt)
+          : null;
+
+      await prisma.campaignJob.upsert({
+        where: { id: CAMPAIGN_JOB_ID },
+        update: {
+          status: this.state.status,
+          sessionId: this.sessionId || null,
+          scheduledAt: parsedSchedule,
+          stateJson: serialized,
+        },
+        create: {
+          id: CAMPAIGN_JOB_ID,
+          status: this.state.status,
+          sessionId: this.sessionId || null,
+          scheduledAt: parsedSchedule,
+          stateJson: serialized,
+        },
+      });
     } catch (e) {
-      console.warn('[CsvAutomationRunner] failed to persist state:', e);
+      console.warn('[CsvAutomationRunner] failed to persist state to SQLite CampaignJob:', e);
+    }
+  }
+
+  private sanitizeDelaySettings(input?: DelaySettings): DelaySettings {
+    const merged: DelaySettings = {
+      ...this.delaySettings,
+      ...(input || {}),
+    };
+
+    const rawBase =
+      merged.delaySeconds && merged.delaySeconds > 0
+        ? merged.delaySeconds
+        : merged.delayMinutes && merged.delayMinutes > 0
+        ? Math.round(merged.delayMinutes * 60)
+        : 30;
+    const baseCheck = validateAndSanitizeDelay(rawBase);
+
+    const minRaw =
+      typeof merged.minDelaySeconds === 'number'
+        ? merged.minDelaySeconds
+        : baseCheck.sanitizedSeconds;
+    const maxRaw =
+      typeof merged.maxDelaySeconds === 'number'
+        ? merged.maxDelaySeconds
+        : Math.max(minRaw, baseCheck.sanitizedSeconds);
+    const range = validateAndSanitizeDelayRange(minRaw, maxRaw);
+
+    const batchEvery =
+      typeof merged.batchPauseEvery === 'number' && !isNaN(merged.batchPauseEvery)
+        ? Math.max(0, Math.round(merged.batchPauseEvery))
+        : 25;
+    const batchMinutes =
+      typeof merged.batchPauseMinutes === 'number' && !isNaN(merged.batchPauseMinutes)
+        ? Math.max(0, merged.batchPauseMinutes)
+        : 5;
+
+    return {
+      delaySeconds: baseCheck.sanitizedSeconds,
+      delayMinutes: baseCheck.sanitizedMinutes,
+      customSeconds: baseCheck.totalSeconds,
+      minDelaySeconds: range.minDelaySeconds,
+      maxDelaySeconds: range.maxDelaySeconds,
+      batchPauseEvery: batchEvery,
+      batchPauseMinutes: batchMinutes,
+    };
+  }
+
+  private syncCounts(): void {
+    if (this.state.queue && this.state.queue.length > 0) {
+      this.state.sentCount = this.state.queue.filter((q) => q.status === 'sent').length;
+      this.state.failedCount = this.state.queue.filter((q) => q.status === 'failed').length;
+      this.state.skippedDncCount = this.state.queue.filter((q) => q.status === 'skipped_dnc').length;
+      this.state.totalRecipients = this.state.queue.length;
+    } else {
+      this.state.sentCount = 0;
+      this.state.failedCount = 0;
+      this.state.skippedDncCount = 0;
+      this.state.totalRecipients = 0;
     }
   }
 
@@ -109,21 +318,149 @@ export class CsvAutomationRunner {
     state: AutomationExecutionState;
     delaySettings: DelaySettings;
   }> {
-    await this.loadStateFromKv();
+    await this.loadState();
+    this.syncCounts();
     return {
       state: this.state,
       delaySettings: this.delaySettings,
     };
   }
 
-  private getEffectiveDelaySeconds(): number {
-    if (this.delaySettings.delaySeconds && this.delaySettings.delaySeconds > 0) {
-      return this.delaySettings.delaySeconds;
+  private async resolveGatewayUrl(): Promise<string> {
+    // Prefer runtime environment variables (set by Electron/Docker) before SQLite fallback
+    let targetUrl = process.env.OPENWA_GATEWAY_URL || process.env.OPENWA_URL || '';
+    if (!targetUrl) {
+      try {
+        const settings = await WhatsAppService.getSettings();
+        if (settings?.gatewayUrl) {
+          targetUrl = settings.gatewayUrl;
+        }
+      } catch {
+        // ignore DB fallback failure
+      }
     }
-    if (this.delaySettings.delayMinutes && this.delaySettings.delayMinutes > 0) {
-      return Math.round(this.delaySettings.delayMinutes * 60);
+    if (!targetUrl) {
+      targetUrl = 'http://localhost:2785';
     }
-    return 30;
+
+    targetUrl = targetUrl.trim().replace(/\/+$/, '');
+    if (!targetUrl.endsWith('/api')) {
+      targetUrl = `${targetUrl}/api`;
+    }
+    return targetUrl;
+  }
+
+  private async notifyDisconnectAlert(reason: string): Promise<void> {
+    try {
+      await axios.post(
+        'http://127.0.0.1:39281/notify',
+        {
+          title: 'WhatsApp Campaign Paused — Session Disconnected',
+          body: reason,
+          type: 'urgent',
+        },
+        { timeout: 1500 }
+      );
+    } catch {
+      // Desktop notification bridge is optional / Electron-only
+    }
+  }
+
+  private async checkSendCaps(): Promise<{
+    allowed: boolean;
+    reason?: string;
+    dailyLimit: number;
+    hourlyLimit: number;
+    dailySent: number;
+    hourlySent: number;
+  }> {
+    const today = new Date().toISOString().slice(0, 10);
+    let dailyLimit = 250;
+    let hourlyLimit = 45;
+    let dailySent = 0;
+
+    try {
+      const setting = await prisma.systemSetting.findUnique({
+        where: { id: 'default' },
+        select: {
+          dailySendLimit: true,
+          hourlySendLimit: true,
+          dailySentCount: true,
+          dailySentDate: true,
+        },
+      });
+      if (setting) {
+        dailyLimit = typeof setting.dailySendLimit === 'number' ? setting.dailySendLimit : 250;
+        hourlyLimit = typeof setting.hourlySendLimit === 'number' ? setting.hourlySendLimit : 45;
+        dailySent = setting.dailySentDate === today ? setting.dailySentCount || 0 : 0;
+      }
+    } catch {
+      // Fall back to safe defaults if SystemSetting row isn't seeded yet
+    }
+
+    const oneHourAgo = Date.now() - 3600_000;
+    this.recentSendTimestamps = this.recentSendTimestamps.filter((ts) => ts >= oneHourAgo);
+    const hourlySent = this.recentSendTimestamps.length;
+
+    if (dailyLimit > 0 && dailySent >= dailyLimit) {
+      return {
+        allowed: false,
+        reason: `Daily send cap (${dailySent}/${dailyLimit}) reached`,
+        dailyLimit,
+        hourlyLimit,
+        dailySent,
+        hourlySent,
+      };
+    }
+
+    if (hourlyLimit > 0 && hourlySent >= hourlyLimit) {
+      return {
+        allowed: false,
+        reason: `Hourly send cap (${hourlySent}/${hourlyLimit}/hr) reached`,
+        dailyLimit,
+        hourlyLimit,
+        dailySent,
+        hourlySent,
+      };
+    }
+
+    return {
+      allowed: true,
+      dailyLimit,
+      hourlyLimit,
+      dailySent,
+      hourlySent,
+    };
+  }
+
+  private async recordSuccessfulSend(): Promise<void> {
+    this.recentSendTimestamps.push(Date.now());
+    const today = new Date().toISOString().slice(0, 10);
+    try {
+      const existing = await prisma.systemSetting.findUnique({
+        where: { id: 'default' },
+        select: { dailySentCount: true, dailySentDate: true },
+      });
+      const nextCount =
+        existing && existing.dailySentDate === today
+          ? (existing.dailySentCount || 0) + 1
+          : 1;
+
+      await prisma.systemSetting.upsert({
+        where: { id: 'default' },
+        update: {
+          dailySentCount: nextCount,
+          dailySentDate: today,
+        },
+        create: {
+          id: 'default',
+          dailySentCount: 1,
+          dailySentDate: today,
+        },
+      });
+    } catch {
+      // Non-fatal metric persistence failure
+    }
   }
 
   /**
@@ -131,25 +468,25 @@ export class CsvAutomationRunner {
    */
   public async dispatchSingleRecipient(
     item: RecipientQueueItem
-  ): Promise<{ success: boolean; error?: string }> {
+  ): Promise<{ success: boolean; messageId?: string; error?: string; errorCode?: string }> {
     if (!item.recipientContact || item.recipientContact.trim() === '') {
-      return { success: false, error: 'Recipient phone number is empty.' };
+      return {
+        success: false,
+        errorCode: 'EMPTY_PHONE',
+        error: 'Recipient phone number is empty.',
+      };
     }
 
     const cleanPhone = formatWhatsAppPhone(item.recipientContact, this.defaultCountryCode);
     if (!cleanPhone || cleanPhone.length < 6) {
       return {
         success: false,
+        errorCode: 'INVALID_PHONE',
         error: `Invalid phone format: "${item.recipientContact}". Minimum 6 digits required.`,
       };
     }
 
-    const rawUrl =
-      process.env.OPENWA_GATEWAY_URL || process.env.OPENWA_URL || 'http://localhost:2785';
-    let targetUrl = rawUrl.trim().replace(/\/+$/, '');
-    if (!targetUrl.endsWith('/api')) {
-      targetUrl = `${targetUrl}/api`;
-    }
+    const targetUrl = await this.resolveGatewayUrl();
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -162,46 +499,70 @@ export class CsvAutomationRunner {
     }
 
     try {
-      // 1. Resolve active session from OpenWA Gateway
+      // 1. Resolve connected/WORKING session from OpenWA Gateway (never pick a disconnected session)
       const listRes = await axios
         .get(`${targetUrl}/sessions`, { headers, timeout: 10000 })
         .catch(() => null);
 
+      const sessions = Array.isArray(listRes?.data) ? listRes.data : [];
       let activeSessionId: string | null = null;
-      if (Array.isArray(listRes?.data) && listRes.data.length > 0) {
-        const readySess = listRes.data.find((s: any) => {
-          const st = (s.status || '').toLowerCase();
-          return (
-            st === 'ready' || st === 'working' || st === 'connected' || st === 'authenticated'
-          );
-        });
-        activeSessionId = readySess?.id || listRes.data[0]?.id;
+
+      if (this.sessionId) {
+        const chosen = sessions.find(
+          (s: any) => s.id === this.sessionId || s.name === this.sessionId
+        );
+        if (!chosen || !isSessionConnected(chosen)) {
+          return {
+            success: false,
+            errorCode: 'SESSION_DISCONNECTED',
+            error: `Selected WhatsApp session "${this.sessionId}" is not connected (status: ${chosen?.status || 'not found'}).`,
+          };
+        }
+        activeSessionId = chosen.id;
+      } else {
+        const readySess = sessions.find((s: any) => isSessionConnected(s));
+        activeSessionId = readySess?.id || null;
       }
 
       if (!activeSessionId) {
         return {
           success: false,
+          errorCode: 'SESSION_DISCONNECTED',
           error:
-            'No active WhatsApp session connected on Gateway. Please connect a session in Step 1.',
+            'No connected/WORKING WhatsApp session on Gateway. Please connect a session before sending.',
         };
       }
 
       const formattedChatId = `${cleanPhone}@c.us`;
-      const hasImage = !!(item.imageUrl && item.imageUrl.trim());
+      const messageText = hasSpintax(item.resolvedMessage)
+        ? resolveSpintax(item.resolvedMessage)
+        : item.resolvedMessage;
 
+      // Simulate human typing at most ONCE per recipient (prevents double-sleep on image->text fallback)
+      let typingSimulated = false;
+      const simulateTypingOnce = async () => {
+        if (!this.simulateTyping || typingSimulated) return;
+        typingSimulated = true;
+        // Fire-and-forget presence indicator (best-effort)
+        axios
+          .post(
+            `${targetUrl}/sessions/${encodeURIComponent(activeSessionId!)}/chats/typing`,
+            { chatId: formattedChatId, state: 'composing' },
+            { headers, timeout: 3000 }
+          )
+          .catch(() => {});
+        const typingMs = Math.min(Math.max((messageText.length || 10) * 35, 1000), 3500);
+        await new Promise((resolve) => setTimeout(resolve, typingMs));
+      };
+
+      const hasImage = !!(item.imageUrl && item.imageUrl.trim());
       if (hasImage) {
-        if (this.simulateTyping) {
-          const typingMs = Math.min(
-            Math.max((item.resolvedMessage.length || 10) * 35, 1200),
-            4000
-          );
-          await new Promise((resolve) => setTimeout(resolve, typingMs));
-        }
+        await simulateTypingOnce();
 
         const sendPayload = {
           chatId: formattedChatId,
           image: { url: item.imageUrl!.trim() },
-          caption: item.resolvedMessage || '',
+          caption: messageText || '',
         };
 
         const imgRes = await axios
@@ -210,38 +571,61 @@ export class CsvAutomationRunner {
             sendPayload,
             { headers, timeout: 60000 }
           )
-          .catch((err) => ({ data: { success: false, error: err.message } }));
+          .catch((err) => ({
+            data: err.response?.data || { success: false, error: err.message },
+            status: err.response?.status || 500,
+          }));
 
-        if (imgRes.data?.success) {
-          return { success: true };
+        const isImgSuccess =
+          (imgRes.status >= 200 && imgRes.status < 300) ||
+          !!imgRes.data?.messageId ||
+          !!imgRes.data?.id ||
+          imgRes.data?.success === true;
+
+        if (isImgSuccess) {
+          const msgId = imgRes.data?.messageId || imgRes.data?.id || imgRes.data?.key?.id;
+          return { success: true, messageId: msgId };
         }
 
-        // Image fallback: send as plain text
         console.warn(
           '[CsvAutomationRunner] Image send failed, falling back to text:',
-          imgRes.data?.error
+          imgRes.data?.error || imgRes.data?.message || `Status ${imgRes.status}`
         );
       }
 
-      // Plain text send
-      if (this.simulateTyping) {
-        const typingMs = Math.min(Math.max(item.resolvedMessage.length * 35, 1000), 3500);
-        await new Promise((resolve) => setTimeout(resolve, typingMs));
+      await simulateTypingOnce();
+
+      const textRes = await axios
+        .post(
+          `${targetUrl}/sessions/${encodeURIComponent(activeSessionId)}/messages/send-text`,
+          { chatId: formattedChatId, text: messageText },
+          { headers, timeout: 60000 }
+        )
+        .catch((err) => ({
+          data: err.response?.data || { success: false, error: err.message },
+          status: err.response?.status || 500,
+        }));
+
+      const isTextSuccess =
+        (textRes.status >= 200 && textRes.status < 300) ||
+        !!textRes.data?.messageId ||
+        !!textRes.data?.id ||
+        textRes.data?.success === true;
+
+      if (isTextSuccess) {
+        const msgId = textRes.data?.messageId || textRes.data?.id || textRes.data?.key?.id;
+        return { success: true, messageId: msgId };
       }
 
-      const textRes = await axios.post(
-        `${targetUrl}/sessions/${encodeURIComponent(activeSessionId)}/messages/send-text`,
-        { chatId: formattedChatId, text: item.resolvedMessage },
-        { headers, timeout: 60000 }
-      );
-
-      if (textRes.data?.success) {
-        return { success: true };
-      }
+      const rawErr = textRes.data?.message || textRes.data?.error;
+      const errText = Array.isArray(rawErr)
+        ? rawErr.join(', ')
+        : rawErr || `Gateway returned status ${textRes.status}`;
 
       return {
         success: false,
-        error: textRes.data?.error || `Gateway returned status ${textRes.status}`,
+        errorCode: `HTTP_${textRes.status}`,
+        error: String(errText),
       };
     } catch (err: any) {
       const errMsg =
@@ -249,53 +633,84 @@ export class CsvAutomationRunner {
         err.response?.data?.error ||
         err.message ||
         'Gateway dispatch failed';
-      return { success: false, error: String(errMsg) };
+      return {
+        success: false,
+        errorCode: 'GATEWAY_ERROR',
+        error: String(errMsg),
+      };
     }
   }
 
   /**
-   * Starts background automation job on the server.
+   * Starts background automation job on the server (with optional sessionId & scheduledAt).
    */
   public async start(
     queue: RecipientQueueItem[],
     delaySettings?: DelaySettings,
     defaultCountryCode: string = '20',
-    simulateTyping: boolean = true
+    simulateTyping: boolean = true,
+    options?: StartRunnerOptions
   ): Promise<AutomationExecutionState> {
+    await this.loadState();
+
     this.runId += 1;
     const currentRunId = this.runId;
     this.isPaused = false;
     this.isStopped = false;
 
-    if (delaySettings) {
-      this.delaySettings = delaySettings;
-    }
-    this.defaultCountryCode = defaultCountryCode;
+    this.delaySettings = this.sanitizeDelaySettings(delaySettings);
+    this.defaultCountryCode = defaultCountryCode || '20';
     this.simulateTyping = simulateTyping;
+    this.sessionId = options?.sessionId ? String(options.sessionId).trim() : undefined;
 
-    const delaySec = this.getEffectiveDelaySeconds();
+    const scheduledMs =
+      options?.scheduledAt && !isNaN(Date.parse(options.scheduledAt))
+        ? Date.parse(options.scheduledAt)
+        : 0;
+    const isFutureSchedule = scheduledMs > Date.now() + 1000;
+    this.scheduledAt = isFutureSchedule ? new Date(scheduledMs).toISOString() : undefined;
 
     this.state = {
-      status: 'running',
+      status: isFutureSchedule ? 'scheduled' : 'running',
       currentIndex: 0,
       totalRecipients: queue.length,
       sentCount: 0,
       failedCount: 0,
-      remainingSecondsForNext: 0,
-      queue: queue.map((q) => ({ ...q, status: 'queued', error: undefined })),
+      skippedDncCount: 0,
+      remainingSecondsForNext: isFutureSchedule
+        ? Math.ceil((scheduledMs - Date.now()) / 1000)
+        : 0,
+      queue: queue.map((q) => ({
+        ...q,
+        status: 'queued',
+        error: undefined,
+        errorCode: undefined,
+      })),
       logs: [],
-      startedAt: new Date().toISOString(),
+      sessionId: this.sessionId,
+      scheduledAt: this.scheduledAt,
+      startedAt: isFutureSchedule ? undefined : new Date().toISOString(),
     };
 
-    this.addLog(
-      'info',
-      `🚀 Background server automation started for ${queue.length} recipient(s). Pacing delay: ${delaySec}s.`
-    );
+    const minS = Math.max(MIN_DELAY_SECONDS, this.delaySettings.minDelaySeconds || 5);
+    const maxS = Math.max(minS, this.delaySettings.maxDelaySeconds || minS);
+
+    if (isFutureSchedule) {
+      this.addLog(
+        'info',
+        `📅 Campaign scheduled for ${this.scheduledAt} (${queue.length} recipient(s), jitter ${minS}-${maxS}s).`
+      );
+    } else {
+      this.addLog(
+        'info',
+        `🚀 Background server automation started for ${queue.length} recipient(s). Jitter delay: ${minS}-${maxS}s.`
+      );
+    }
+
     await this.persistState();
 
     const targetIndices = this.state.queue.map((_, i) => i);
-    // Run execution loop in background without blocking response
-    this.runExecutionLoop(targetIndices, currentRunId, delaySec).catch((err) => {
+    this.runExecutionLoop(targetIndices, currentRunId, scheduledMs).catch((err) => {
       console.error('[CsvAutomationRunner] run loop error:', err);
     });
 
@@ -306,7 +721,9 @@ export class CsvAutomationRunner {
    * Pauses the server-side runner.
    */
   public async pause(): Promise<AutomationExecutionState> {
+    await this.loadState();
     this.isPaused = true;
+    this.cancelActiveSleeps();
     this.state.status = 'paused';
     this.state.remainingSecondsForNext = 0;
     this.addLog('warning', '⏸️ Server automation paused. Background worker halted.');
@@ -318,6 +735,7 @@ export class CsvAutomationRunner {
    * Resumes the server-side runner.
    */
   public async resume(): Promise<AutomationExecutionState> {
+    await this.loadState();
     if (this.state.status !== 'paused') return this.state;
 
     this.runId += 1;
@@ -325,28 +743,34 @@ export class CsvAutomationRunner {
     this.isPaused = false;
     this.isStopped = false;
     this.state.status = 'running';
+    if (!this.state.startedAt) {
+      this.state.startedAt = new Date().toISOString();
+    }
 
     const uncompletedIndices: number[] = [];
     this.state.queue.forEach((item, idx) => {
-      if (item.status === 'queued' || item.status === 'sending') {
+      if (item.status === 'sending') {
+        this.state.queue[idx] = { ...item, status: 'queued' };
+      }
+      if (this.state.queue[idx].status === 'queued') {
         uncompletedIndices.push(idx);
       }
     });
 
     if (uncompletedIndices.length === 0) {
       this.state.status = 'completed';
+      this.syncCounts();
       await this.persistState();
       return this.state;
     }
 
-    const delaySec = this.getEffectiveDelaySeconds();
     this.addLog(
       'info',
       `▶️ Server automation resumed in background (${uncompletedIndices.length} remaining).`
     );
     await this.persistState();
 
-    this.runExecutionLoop(uncompletedIndices, currentRunId, delaySec).catch((err) => {
+    this.runExecutionLoop(uncompletedIndices, currentRunId, 0).catch((err) => {
       console.error('[CsvAutomationRunner] resume loop error:', err);
     });
 
@@ -354,26 +778,38 @@ export class CsvAutomationRunner {
   }
 
   /**
-   * Stops and resets the server runner.
+   * Stops the server runner and resets any in-flight 'sending' items back to 'queued'.
    */
   public async stop(): Promise<AutomationExecutionState> {
+    await this.loadState();
     this.runId += 1;
     this.isPaused = false;
     this.isStopped = true;
+    this.cancelActiveSleeps();
 
+    this.state.queue = this.state.queue.map((item) =>
+      item.status === 'sending' ? { ...item, status: 'queued' } : item
+    );
     this.state.status = 'stopped';
     this.state.remainingSecondsForNext = 0;
+    this.syncCounts();
     this.addLog('warning', '⏹️ Automation stopped by user.');
     await this.persistState();
     return this.state;
   }
 
   /**
-   * Resends/Retries ALL failed numbers in background.
+   * Resends/Retries ALL failed numbers in background (guarded against concurrent running state).
    */
   public async retryFailed(delaySettings?: DelaySettings): Promise<AutomationExecutionState> {
+    await this.loadState();
+    if (this.state.status === 'running' || this.state.status === 'scheduled') {
+      this.addLog('warning', '⚠️ Cannot retry failed items while campaign is actively running.');
+      return this.state;
+    }
+
     if (delaySettings) {
-      this.delaySettings = delaySettings;
+      this.delaySettings = this.sanitizeDelaySettings(delaySettings);
     }
 
     const failedIndices: number[] = [];
@@ -384,6 +820,7 @@ export class CsvAutomationRunner {
           ...item,
           status: 'queued',
           error: undefined,
+          errorCode: undefined,
         };
       }
     });
@@ -392,20 +829,20 @@ export class CsvAutomationRunner {
       return this.state;
     }
 
+    this.syncCounts();
     this.runId += 1;
     const currentRunId = this.runId;
     this.isPaused = false;
     this.isStopped = false;
     this.state.status = 'running';
 
-    const delaySec = this.getEffectiveDelaySeconds();
     this.addLog(
       'info',
-      `🔄 Background retry started for ${failedIndices.length} failed number(s) with ${delaySec}s delay.`
+      `🔄 Background retry started for ${failedIndices.length} failed number(s).`
     );
     await this.persistState();
 
-    this.runExecutionLoop(failedIndices, currentRunId, delaySec).catch((err) => {
+    this.runExecutionLoop(failedIndices, currentRunId, 0).catch((err) => {
       console.error('[CsvAutomationRunner] retry loop error:', err);
     });
 
@@ -413,18 +850,46 @@ export class CsvAutomationRunner {
   }
 
   /**
-   * Retries a single failed recipient immediately.
+   * Retries a single failed recipient immediately (guarded against concurrent running state).
    */
   public async retrySingle(
     recipientId: string
   ): Promise<{ success: boolean; state: AutomationExecutionState; error?: string }> {
+    await this.loadState();
+    if (this.state.status === 'running' || this.state.status === 'scheduled') {
+      return {
+        success: false,
+        state: this.state,
+        error: 'Cannot retry a single recipient while campaign is running. Pause first.',
+      };
+    }
+
     const index = this.state.queue.findIndex((q) => q.id === recipientId);
     if (index === -1) {
       return { success: false, state: this.state, error: 'Recipient not found in queue' };
     }
 
     const item = this.state.queue[index];
-    this.state.queue[index] = { ...item, status: 'sending', error: undefined };
+
+    if (await isDnc(item.recipientContact, this.defaultCountryCode)) {
+      this.state.queue[index] = {
+        ...item,
+        status: 'skipped_dnc',
+        errorCode: 'DNC_BLOCKED',
+        error: 'Blocked by Do-Not-Contact (DNC) blacklist',
+      };
+      this.syncCounts();
+      this.addLog('warning', `[SKIPPED DNC] ${item.recipientContact} is on DNC blacklist.`, item.recipientContact);
+      await this.persistState();
+      return { success: false, state: this.state, error: 'Recipient is on DNC blacklist' };
+    }
+
+    this.state.queue[index] = {
+      ...item,
+      status: 'sending',
+      error: undefined,
+      errorCode: undefined,
+    };
     this.addLog('step', `[RETRY SINGLE] Resending to ${item.recipientContact}...`, item.recipientContact);
     await this.persistState();
 
@@ -432,17 +897,18 @@ export class CsvAutomationRunner {
     const nowIso = new Date().toISOString();
 
     if (res.success) {
-      if (this.state.failedCount > 0) this.state.failedCount -= 1;
-      this.state.sentCount += 1;
+      await this.recordSuccessfulSend();
       this.state.queue[index] = {
         ...this.state.queue[index],
         status: 'sent',
         sentAt: nowIso,
+        messageId: res.messageId,
         error: undefined,
+        errorCode: undefined,
       };
       this.addLog(
         'success',
-        `[SENT] Retry delivered to ${item.recipientContact} successfully!`,
+        `[SENT] Retry delivered to ${item.recipientContact} successfully!${res.messageId ? ` (ID: ${res.messageId})` : ''}`,
         item.recipientContact
       );
     } else {
@@ -450,6 +916,7 @@ export class CsvAutomationRunner {
         ...this.state.queue[index],
         status: 'failed',
         error: res.error || 'Retry failed',
+        errorCode: res.errorCode,
       };
       this.addLog(
         'error',
@@ -458,8 +925,34 @@ export class CsvAutomationRunner {
       );
     }
 
+    this.syncCounts();
     await this.persistState();
     return { success: res.success, state: this.state, error: res.error };
+  }
+
+  private async sleepInterruptible(
+    seconds: number,
+    currentRunId: number
+  ): Promise<boolean> {
+    let remaining = Math.max(0, Math.round(seconds));
+    this.state.remainingSecondsForNext = remaining;
+    await this.persistState();
+
+    while (remaining > 0) {
+      if (this.runId !== currentRunId || this.isPaused || this.isStopped) {
+        return false;
+      }
+      await this.waitOneSecondOrCancel();
+      if (this.runId !== currentRunId || this.isPaused || this.isStopped) {
+        return false;
+      }
+      remaining -= 1;
+      this.state.remainingSecondsForNext = Math.max(0, remaining);
+      if (remaining % 5 === 0 || remaining === 0) {
+        await this.persistState();
+      }
+    }
+    return true;
   }
 
   /**
@@ -468,8 +961,35 @@ export class CsvAutomationRunner {
   private async runExecutionLoop(
     targetIndices: number[],
     currentRunId: number,
-    delaySec: number
+    scheduledMs: number = 0
   ): Promise<void> {
+    // 0. Wait for scheduledAt if set in the future
+    if (scheduledMs > Date.now()) {
+      while (Date.now() < scheduledMs) {
+        if (this.runId !== currentRunId || this.isPaused || this.isStopped) {
+          return;
+        }
+        const rem = Math.max(0, Math.ceil((scheduledMs - Date.now()) / 1000));
+        this.state.remainingSecondsForNext = rem;
+        if (rem % 5 === 0 || rem <= 1) {
+          await this.persistState();
+        }
+        await this.waitOneSecondOrCancel();
+      }
+      if (this.runId !== currentRunId || this.isPaused || this.isStopped) {
+        return;
+      }
+      this.state.status = 'running';
+      this.state.startedAt = new Date().toISOString();
+      this.state.remainingSecondsForNext = 0;
+      this.scheduledAt = undefined;
+      this.state.scheduledAt = undefined;
+      this.addLog('info', '🚀 Scheduled start time reached! Launching campaign...');
+      await this.persistState();
+    }
+
+    let sentInBatch = 0;
+
     for (let step = 0; step < targetIndices.length; step++) {
       const index = targetIndices[step];
 
@@ -480,10 +1000,49 @@ export class CsvAutomationRunner {
       const item = this.state.queue[index];
       if (!item) continue;
 
-      // 1. Mark sending
+      // 1. DNC Blacklist Gate
+      if (await isDnc(item.recipientContact, this.defaultCountryCode)) {
+        this.state.currentIndex = index;
+        this.state.queue[index] = {
+          ...item,
+          status: 'skipped_dnc',
+          errorCode: 'DNC_BLOCKED',
+          error: 'Blocked by Do-Not-Contact (DNC) blacklist',
+        };
+        this.syncCounts();
+        this.addLog(
+          'warning',
+          `[SKIPPED DNC] Skipped ${item.recipientContact} (Do-Not-Contact blacklist).`,
+          item.recipientContact,
+          item.assignedVariation.title
+        );
+        await this.persistState();
+        continue;
+      }
+
+      // 2. Daily & Hourly Send Cap Gate
+      const capCheck = await this.checkSendCaps();
+      if (!capCheck.allowed) {
+        this.isPaused = true;
+        this.state.status = 'paused';
+        this.state.remainingSecondsForNext = 0;
+        this.addLog(
+          'warning',
+          `🛡️ ${capCheck.reason}. Campaign auto-paused to protect your WhatsApp account.`
+        );
+        await this.persistState();
+        break;
+      }
+
+      // 3. Mark sending
       this.state.currentIndex = index;
       this.state.remainingSecondsForNext = 0;
-      this.state.queue[index] = { ...item, status: 'sending', error: undefined };
+      this.state.queue[index] = {
+        ...item,
+        status: 'sending',
+        error: undefined,
+        errorCode: undefined,
+      };
       this.addLog(
         'step',
         `[DISPATCH] (${step + 1}/${targetIndices.length}) Sending to ${item.recipientContact} using "${item.assignedVariation.title}"`,
@@ -492,39 +1051,64 @@ export class CsvAutomationRunner {
       );
       await this.persistState();
 
-      // 2. Dispatch
+      // 4. Dispatch
       const res = await this.dispatchSingleRecipient(item);
 
       if (this.runId !== currentRunId || this.isStopped) {
+        if (this.isStopped && this.state.queue[index]?.status === 'sending') {
+          this.state.queue[index] = { ...this.state.queue[index], status: 'queued' };
+          this.syncCounts();
+          await this.persistState();
+        }
         break;
       }
 
-      // 3. Record outcome
+      // If session disconnected mid-campaign, auto-pause & keep item queued so nothing is lost
+      if (!res.success && res.errorCode === 'SESSION_DISCONNECTED') {
+        this.state.queue[index] = {
+          ...this.state.queue[index],
+          status: 'queued',
+          error: res.error,
+          errorCode: res.errorCode,
+        };
+        this.isPaused = true;
+        this.state.status = 'paused';
+        this.state.remainingSecondsForNext = 0;
+        this.syncCounts();
+        this.addLog(
+          'error',
+          `⚠️ Session disconnected — campaign auto-paused without losing "${item.recipientContact}". Reconnect and click Resume.`,
+          item.recipientContact
+        );
+        await this.persistState();
+        void this.notifyDisconnectAlert(res.error || 'WhatsApp session disconnected');
+        break;
+      }
+
+      // 5. Record outcome
       const nowIso = new Date().toISOString();
       if (res.success) {
-        if (item.status === 'failed' && this.state.failedCount > 0) {
-          this.state.failedCount -= 1;
-        }
-        this.state.sentCount += 1;
+        sentInBatch += 1;
+        await this.recordSuccessfulSend();
         this.state.queue[index] = {
           ...this.state.queue[index],
           status: 'sent',
           sentAt: nowIso,
+          messageId: res.messageId,
           error: undefined,
+          errorCode: undefined,
         };
         this.addLog(
           'success',
-          `[SENT] Delivered to ${item.recipientContact} successfully!`,
+          `[SENT] Delivered to ${item.recipientContact} successfully!${res.messageId ? ` (ID: ${res.messageId})` : ''}`,
           item.recipientContact
         );
       } else {
-        if (item.status !== 'failed') {
-          this.state.failedCount += 1;
-        }
         this.state.queue[index] = {
           ...this.state.queue[index],
           status: 'failed',
           error: res.error || 'Send failed',
+          errorCode: res.errorCode,
         };
         this.addLog(
           'error',
@@ -532,41 +1116,41 @@ export class CsvAutomationRunner {
           item.recipientContact
         );
       }
+
+      this.syncCounts();
       await this.persistState();
 
-      // 4. Delay countdown before next message
+      // 6. Batch cool-down or randomized jitter delay before next message
       if (step < targetIndices.length - 1) {
-        let remaining = delaySec;
-        this.state.remainingSecondsForNext = remaining;
-        this.addLog('info', `⏳ Pacing Delay: Waiting ${delaySec}s before sending next message...`);
-        await this.persistState();
+        const batchEvery = this.delaySettings.batchPauseEvery ?? 25;
+        const batchMinutes = this.delaySettings.batchPauseMinutes ?? 5;
 
-        while (remaining > 0) {
-          if (this.runId !== currentRunId || this.isPaused || this.isStopped) {
-            break;
-          }
-          await new Promise((resolve) => setTimeout(resolve, 1000));
-          if (this.runId !== currentRunId || this.isPaused || this.isStopped) {
-            break;
-          }
-          remaining -= 1;
-          this.state.remainingSecondsForNext = Math.max(0, remaining);
-          // Persist every 5s or at end of countdown
-          if (remaining % 5 === 0 || remaining === 0) {
-            await this.persistState();
-          }
-        }
-
-        if (this.runId !== currentRunId || this.isPaused || this.isStopped) {
-          break;
+        if (res.success && batchEvery > 0 && batchMinutes > 0 && sentInBatch % batchEvery === 0) {
+          const pauseSeconds = Math.max(MIN_DELAY_SECONDS, Math.round(batchMinutes * 60));
+          this.addLog(
+            'info',
+            `🧊 Batch Cool-Down: Sent ${sentInBatch} messages. Pausing ${batchMinutes} min (${pauseSeconds}s) for anti-ban safety...`
+          );
+          const completedWait = await this.sleepInterruptible(pauseSeconds, currentRunId);
+          if (!completedWait) break;
+        } else {
+          const jitterDelay = computeJitterDelaySeconds(this.delaySettings);
+          this.addLog(
+            'info',
+            `⏳ Anti-Ban Jitter Delay: Waiting ${jitterDelay}s before next message...`
+          );
+          const completedWait = await this.sleepInterruptible(jitterDelay, currentRunId);
+          if (!completedWait) break;
         }
       }
     }
 
-    // 5. Completion handling
+    // 7. Completion handling
     if (this.runId === currentRunId && !this.isPaused && !this.isStopped) {
-      const remainingFailed = this.state.queue.filter((q) => q.status === 'failed').length;
-      const finalSent = this.state.queue.filter((q) => q.status === 'sent').length;
+      this.syncCounts();
+      const remainingFailed = this.state.failedCount;
+      const finalSent = this.state.sentCount;
+      const skippedDnc = this.state.skippedDncCount || 0;
 
       this.state.status = 'completed';
       this.state.remainingSecondsForNext = 0;
@@ -574,8 +1158,8 @@ export class CsvAutomationRunner {
       this.addLog(
         remainingFailed > 0 ? 'warning' : 'success',
         remainingFailed > 0
-          ? `⚠️ Background batch finished: ${finalSent} sent, ${remainingFailed} failed. You can click "Resend to Failed" to retry.`
-          : `🎉 Bulk automation completed successfully! All ${finalSent} message(s) delivered.`
+          ? `⚠️ Background batch finished: ${finalSent} sent, ${remainingFailed} failed, ${skippedDnc} skipped (DNC). You can click "Resend to Failed" to retry.`
+          : `🎉 Bulk automation completed successfully! ${finalSent} message(s) delivered${skippedDnc > 0 ? `, ${skippedDnc} skipped (DNC)` : ''}.`
       );
       await this.persistState();
     }

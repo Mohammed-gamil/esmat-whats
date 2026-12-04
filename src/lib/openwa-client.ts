@@ -46,12 +46,13 @@ export function parseNestJsError(error: any): string {
 
   const msgStr = String(error.message || error || '');
 
-  // Handle browser NetworkError, CORS failure, or connection refused
+  // Handle browser NetworkError, CORS failure, or connection refused (do NOT rewrite arbitrary JS TypeErrors)
   if (
     msgStr.includes('NetworkError') ||
     msgStr.includes('Failed to fetch') ||
-    msgStr.includes('TypeError') ||
+    msgStr.includes('fetch failed') ||
     msgStr.includes('ECONNREFUSED') ||
+    msgStr.includes('ERR_CONNECTION_REFUSED') ||
     msgStr.includes('Network error')
   ) {
     return 'Unable to reach WhatsApp Gateway API server. Please ensure the gateway process is running.';
@@ -99,9 +100,23 @@ export class OpenWaClient {
         cache: 'no-store',
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || `Proxy error (Status ${res.status})`);
+      const contentType = res.headers.get('content-type') || '';
+      let data: any = null;
+      if (contentType.includes('application/json')) {
+        data = await res.json().catch(() => null);
+      } else {
+        const text = await res.text().catch(() => '');
+        if (!res.ok) {
+          throw new Error(text || `Proxy error (Status ${res.status})`);
+        }
+      }
+
+      if (!res.ok || !data?.success) {
+        throw new Error(
+          data?.error ||
+            data?.message ||
+            `Proxy request failed (Status ${res.status})`
+        );
       }
 
       return data as T;
@@ -112,27 +127,11 @@ export class OpenWaClient {
 
   /**
    * GET /api/sessions
-   * Fetches all sessions.
+   * Fetches all sessions via authenticated server proxy (no unauthenticated direct fallback).
    */
   async fetchSessions(): Promise<OpenWaSessionDto[]> {
-    try {
-      const data: any = await this.callProxy('list');
-      return Array.isArray(data.sessions) ? data.sessions : [];
-    } catch (err) {
-      // Direct fallback if proxy is unavailable
-      const url = `${this.baseUrl}/sessions`;
-      const res = await fetch(url, {
-        method: 'GET',
-        headers: buildGatewayHeaders(this.apiKey),
-        cache: 'no-store',
-      });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(parseNestJsError({ response: { status: res.status, data: errData } }));
-      }
-      const direct = await res.json();
-      return Array.isArray(direct) ? direct : [];
-    }
+    const data: any = await this.callProxy('list');
+    return Array.isArray(data.sessions) ? data.sessions : [];
   }
 
   /**

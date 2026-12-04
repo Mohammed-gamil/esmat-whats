@@ -1,0 +1,61 @@
+# Build the single Windows Setup.exe in the cloud (no local build needed).
+#
+# How to use:
+#   1. Push this repo to GitHub.
+#   2. Actions tab -> "Build Windows EXE" -> Run workflow (or push a v* tag).
+#   3. Download the `windows-setup-exe` artifact -> one Setup.exe inside.
+#
+# Why CI? Squirrel.Windows installers must be built ON Windows.
+# Building on win32 here is reliable; cross-building from Linux/macOS is not.
+
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-win:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Python (icons)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Generate icons
+        run: python scripts/generate-icons.py
+
+      - name: Fetch + build OpenWA sidecar
+        run: npm run openwa:fetch
+        continue-on-error: true # exe still works with external gateway if this fails
+
+      - name: Production build (Next.js standalone)
+        run: npm run build
+
+      - name: Prepare standalone for Electron
+        run: npm run standalone:prepare
+
+      - name: Make Windows Setup.exe
+        run: npx electron-forge make --platform=win32
+
+      - name: Upload Setup.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-setup-exe
+          path: out/make/squirrel.windows/x64/*.exe
+          if-no-files-found: error

@@ -21,6 +21,8 @@ export interface QueuedSend {
 }
 
 const QUEUE_KEY = "wa:send:queue";
+const WORKER_LOCK_KEY = "wa:worker:lock";
+const WORKER_LOCK_TTL_SECONDS = 120;
 const MAX_ATTEMPTS = 5;
 const POLL_MS = 2000;
 
@@ -37,6 +39,7 @@ export async function enqueueSend(item: Omit<QueuedSend, "id" | "createdAt" | "a
     attempts: 0,
   };
   await kv.rpush(QUEUE_KEY, JSON.stringify(full));
+  void startSendWorker();
 }
 
 export async function queueDepth(): Promise<number> {
@@ -183,7 +186,7 @@ async function requeueWithBackoff(item: QueuedSend, error: string): Promise<void
   await kv.rpush(QUEUE_KEY, JSON.stringify(item));
 }
 
-export async function drainQueueOnce(): Promise<void> {
+export async function drainQueueOnce(onHeartbeat?: () => Promise<void>): Promise<void> {
   const kv = await getKv();
   for (;;) {
     const raw = await kv.lpop(QUEUE_KEY);
@@ -195,14 +198,17 @@ export async function drainQueueOnce(): Promise<void> {
       continue;
     }
     try {
+      await onHeartbeat?.();
       const sent = await processItem(item);
       if (sent) {
         console.log(`[send-queue] ✓ sent (${item.kind}) to ${item.chatId}`);
       }
+      await onHeartbeat?.();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       console.warn(`[send-queue] send to ${item.chatId} failed: ${message}`);
       await requeueWithBackoff(item, message);
+      await onHeartbeat?.();
     }
   }
 }
@@ -212,6 +218,7 @@ let workerStarted = false;
 export async function startSendWorker(): Promise<void> {
   if (workerStarted) return;
   if (process.env.WHATSAPP_WORKER_DISABLED === "true") return;
+  if (process.env.NODE_ENV === "test" && process.env.WHATSAPP_WORKER_FORCE_START !== "true") return;
   workerStarted = true;
   console.log("[send-queue] WhatsApp send worker started");
 
@@ -219,18 +226,23 @@ export async function startSendWorker(): Promise<void> {
     for (;;) {
       try {
         const kv = await getKv();
-        const lockAcquired = await kv.setnx("wa:worker:lock", Date.now().toString(), 30);
+        const lockAcquired = await kv.setnx(WORKER_LOCK_KEY, Date.now().toString(), WORKER_LOCK_TTL_SECONDS);
         if (lockAcquired) {
           try {
-            await drainQueueOnce();
+            await drainQueueOnce(async () => {
+              await kv.setex(WORKER_LOCK_KEY, WORKER_LOCK_TTL_SECONDS, Date.now().toString());
+            });
           } finally {
-            await kv.del("wa:worker:lock");
+            await kv.del(WORKER_LOCK_KEY);
           }
         }
       } catch (err) {
         console.error(`[send-queue] worker error: ${err}`);
       }
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, POLL_MS);
+        if (timer.unref) timer.unref();
+      });
     }
   };
   loop().catch((err) => console.error("[send-queue] worker crashed:", err));

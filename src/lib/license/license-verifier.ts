@@ -1,0 +1,346 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import os from 'os';
+import axios from 'axios';
+import { getHardwareId } from './hwid';
+import { LICENSE_PUBLIC_KEY_PEM, DEFAULT_LICENSE_SERVER_URL } from './public-key';
+
+const LEASE_MAX_CLOCK_DRIFT_MS = 5 * 60 * 1000;
+const APP_SALT = 'wa-sales-agent-ed25519-vault-v1';
+
+export interface LicenseStatus {
+  valid: boolean;
+  code: string;
+  error?: string;
+  hwid: string;
+  plan?: string;
+  customerName?: string;
+  expiresAt?: string;
+  leaseExpiresAt?: string;
+  daysRemaining?: number;
+  licenseKeyMasked?: string;
+  serverUrl: string;
+}
+
+interface StoredLicenseState {
+  licenseKey: string;
+  leaseToken: string;
+  serverUrl: string;
+  lastSeenServerTime: number;
+  updatedAt: number;
+}
+
+function base64UrlDecode(str: string): Buffer {
+  let padded = str.replace(/-/g, '+').replace(/_/g, '/');
+  while (padded.length % 4) padded += '=';
+  return Buffer.from(padded, 'base64');
+}
+
+function deriveStorageKey(hwid: string): Buffer {
+  return crypto.createHash('sha256').update(`${hwid}:${APP_SALT}`).digest();
+}
+
+function encryptData(obj: StoredLicenseState, hwid: string): Buffer {
+  const key = deriveStorageKey(hwid);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const json = Buffer.from(JSON.stringify(obj), 'utf8');
+  const encrypted = Buffer.concat([cipher.update(json), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([iv, tag, encrypted]);
+}
+
+function decryptData(buf: Buffer, hwid: string): StoredLicenseState | null {
+  if (!buf || buf.length < 29) return null;
+  const key = deriveStorageKey(hwid);
+  const iv = buf.subarray(0, 12);
+  const tag = buf.subarray(12, 28);
+  const ciphertext = buf.subarray(28);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(tag);
+  const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  return JSON.parse(decrypted.toString('utf8'));
+}
+
+export function maskLicenseKey(key: string): string {
+  if (!key) return '';
+  const trimmed = key.trim();
+  if (trimmed.length <= 8) return '****';
+  return `${trimmed.slice(0, 7)}••••-${trimmed.slice(-4)}`;
+}
+
+export function getLicenseDataDir(): string {
+  if (process.env.LICENSE_DATA_DIR) return process.env.LICENSE_DATA_DIR;
+  if (process.env.APPDATA) return path.join(process.env.APPDATA, 'WhatsApp AI Sales Agent');
+  return path.join(process.cwd(), '.license');
+}
+
+export function verifyLeaseToken(
+  leaseToken: string,
+  expectedHwid: string,
+  publicKeyPem: string = LICENSE_PUBLIC_KEY_PEM,
+  lastSeenServerTime: number = 0,
+  nowMs: number = Date.now()
+) {
+  if (!leaseToken || typeof leaseToken !== 'string') {
+    return { valid: false as const, code: 'NO_LEASE', error: 'No active license lease found.' };
+  }
+  const parts = leaseToken.split('.');
+  if (parts.length !== 2) {
+    return { valid: false as const, code: 'INVALID_LEASE', error: 'Malformed license lease.' };
+  }
+  const [payloadB64, sigB64] = parts;
+
+  let sigOk = false;
+  try {
+    const sigBuf = base64UrlDecode(sigB64);
+    sigOk = crypto.verify(null, Buffer.from(payloadB64, 'utf8'), publicKeyPem, sigBuf);
+  } catch {
+    sigOk = false;
+  }
+
+  if (!sigOk) {
+    return { valid: false as const, code: 'TAMPERED_LEASE', error: 'License signature verification failed.' };
+  }
+
+  let payload: any;
+  try {
+    payload = JSON.parse(base64UrlDecode(payloadB64).toString('utf8'));
+  } catch {
+    return { valid: false as const, code: 'INVALID_LEASE', error: 'Corrupted license payload.' };
+  }
+
+  if (payload.hwid !== expectedHwid) {
+    return { valid: false as const, code: 'HWID_MISMATCH', error: 'License is bound to a different PC.' };
+  }
+
+  const minAllowedNow = Math.max(lastSeenServerTime || 0, payload.serverTime || 0) - LEASE_MAX_CLOCK_DRIFT_MS;
+  if (nowMs < minAllowedNow) {
+    return { valid: false as const, code: 'CLOCK_ROLLBACK', error: 'System clock rollback detected. Connect to internet to re-sync.' };
+  }
+
+  if (!payload.licenseExpiresAt || nowMs >= payload.licenseExpiresAt) {
+    return { valid: false as const, code: 'EXPIRED', error: 'Your monthly license has expired. Please renew.' };
+  }
+
+  if (!payload.exp || nowMs >= payload.exp) {
+    return { valid: false as const, code: 'LEASE_EXPIRED', error: '24-hour offline lease expired. Re-verifying with server...' };
+  }
+
+  return {
+    valid: true as const,
+    code: 'ACTIVE',
+    payload,
+    daysRemaining: Math.max(0, Math.ceil((payload.licenseExpiresAt - nowMs) / 86_400_000)),
+  };
+}
+
+function isDevBypassEnabled(): boolean {
+  return process.env.NODE_ENV !== 'production' && process.env.LICENSE_DEV_BYPASS === 'true';
+}
+
+function getFilePath(): string {
+  return path.join(getLicenseDataDir(), 'license.dat');
+}
+
+function readStored(): StoredLicenseState | null {
+  const hwid = getHardwareId();
+  const fp = getFilePath();
+  try {
+    if (!fs.existsSync(fp)) return null;
+    const buf = fs.readFileSync(fp);
+    return decryptData(buf, hwid);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(state: StoredLicenseState): void {
+  const hwid = getHardwareId();
+  const dir = getLicenseDataDir();
+  const fp = getFilePath();
+  fs.mkdirSync(dir, { recursive: true });
+  const encrypted = encryptData(state, hwid);
+  const tmp = `${fp}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, encrypted);
+  fs.renameSync(tmp, fp);
+}
+
+export function clearStoredLicense(): void {
+  try {
+    const fp = getFilePath();
+    if (fs.existsSync(fp)) fs.rmSync(fp, { force: true });
+  } catch { /* ignore */ }
+}
+
+export function getLocalLicenseStatus(): LicenseStatus {
+  const hwid = getHardwareId();
+  if (isDevBypassEnabled()) {
+    return {
+      valid: true,
+      code: 'DEV_BYPASS',
+      hwid,
+      plan: 'developer',
+      customerName: 'Developer Mode',
+      expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      daysRemaining: 30,
+      licenseKeyMasked: 'DEV-BYPASS',
+      serverUrl: DEFAULT_LICENSE_SERVER_URL,
+    };
+  }
+
+  const stored = readStored();
+  if (!stored) {
+    return {
+      valid: false,
+      code: 'UNACTIVATED',
+      error: 'Please enter your monthly license key to activate this PC.',
+      hwid,
+      serverUrl: DEFAULT_LICENSE_SERVER_URL,
+    };
+  }
+
+  const result = verifyLeaseToken(stored.leaseToken, hwid, LICENSE_PUBLIC_KEY_PEM, stored.lastSeenServerTime || 0);
+  if (!result.valid) {
+    return {
+      valid: false,
+      code: result.code,
+      error: result.error,
+      hwid,
+      licenseKeyMasked: maskLicenseKey(stored.licenseKey),
+      serverUrl: stored.serverUrl || DEFAULT_LICENSE_SERVER_URL,
+    };
+  }
+
+  return {
+    valid: true,
+    code: 'ACTIVE',
+    hwid,
+    plan: result.payload.plan,
+    customerName: result.payload.customerName,
+    expiresAt: new Date(result.payload.licenseExpiresAt).toISOString(),
+    leaseExpiresAt: new Date(result.payload.exp).toISOString(),
+    daysRemaining: result.daysRemaining,
+    licenseKeyMasked: maskLicenseKey(stored.licenseKey),
+    serverUrl: stored.serverUrl || DEFAULT_LICENSE_SERVER_URL,
+  };
+}
+
+export async function activateLicenseOnline(licenseKey: string, serverUrlOverride?: string): Promise<LicenseStatus> {
+  const hwid = getHardwareId();
+  const cleanKey = licenseKey.trim().toUpperCase();
+  const serverUrl = (serverUrlOverride || DEFAULT_LICENSE_SERVER_URL).trim().replace(/\/+$/, '');
+
+  if (!cleanKey) {
+    return { valid: false, code: 'BAD_REQUEST', error: 'License key is required.', hwid, serverUrl };
+  }
+
+  try {
+    const res = await axios.post(
+      `${serverUrl}/api/license/activate`,
+      { licenseKey: cleanKey, hwid, deviceName: os.hostname() },
+      { timeout: 10000, validateStatus: () => true }
+    );
+
+    if (res.status >= 400 || !res.data?.success || !res.data?.leaseToken) {
+      return {
+        valid: false,
+        code: res.data?.code || 'ACTIVATION_FAILED',
+        error: res.data?.error || 'License activation rejected.',
+        hwid,
+        serverUrl,
+      };
+    }
+
+    const check = verifyLeaseToken(res.data.leaseToken, hwid, LICENSE_PUBLIC_KEY_PEM, res.data.serverTime || 0);
+    if (!check.valid) {
+      return { valid: false, code: check.code, error: check.error, hwid, serverUrl };
+    }
+
+    writeStored({
+      licenseKey: cleanKey,
+      leaseToken: res.data.leaseToken,
+      serverUrl,
+      lastSeenServerTime: res.data.serverTime || Date.now(),
+      updatedAt: Date.now(),
+    });
+
+    return getLocalLicenseStatus();
+  } catch (err: any) {
+    return {
+      valid: false,
+      code: 'SERVER_UNREACHABLE',
+      error: err?.message || 'Could not reach the license server.',
+      hwid,
+      serverUrl,
+    };
+  }
+}
+
+export async function refreshLicenseOnline(): Promise<LicenseStatus> {
+  const hwid = getHardwareId();
+  const stored = readStored();
+  if (!stored?.licenseKey) {
+    return getLocalLicenseStatus();
+  }
+
+  const serverUrl = (stored.serverUrl || DEFAULT_LICENSE_SERVER_URL).trim().replace(/\/+$/, '');
+  try {
+    const res = await axios.post(
+      `${serverUrl}/api/license/verify`,
+      { licenseKey: stored.licenseKey, hwid },
+      { timeout: 10000, validateStatus: () => true }
+    );
+
+    if (res.status === 403 || res.status === 404) {
+      writeStored({
+        ...stored,
+        leaseToken: '',
+        lastSeenServerTime: Date.now(),
+        updatedAt: Date.now(),
+      });
+      return {
+        valid: false,
+        code: res.data?.code || 'REVOKED',
+        error: res.data?.error || 'License is no longer valid.',
+        hwid,
+        licenseKeyMasked: maskLicenseKey(stored.licenseKey),
+        serverUrl,
+      };
+    }
+
+    if (res.status === 200 && res.data?.success && res.data?.leaseToken) {
+      const check = verifyLeaseToken(res.data.leaseToken, hwid, LICENSE_PUBLIC_KEY_PEM, res.data.serverTime || 0);
+      if (check.valid) {
+        writeStored({
+          ...stored,
+          leaseToken: res.data.leaseToken,
+          lastSeenServerTime: Math.max(stored.lastSeenServerTime || 0, res.data.serverTime || Date.now()),
+          updatedAt: Date.now(),
+        });
+      }
+    }
+  } catch {
+    // Offline fallback to cached 24h signed lease
+  }
+
+  return getLocalLicenseStatus();
+}
+
+export async function deactivateLicenseOnline(): Promise<LicenseStatus> {
+  const hwid = getHardwareId();
+  const stored = readStored();
+  if (stored?.licenseKey) {
+    const serverUrl = (stored.serverUrl || DEFAULT_LICENSE_SERVER_URL).trim().replace(/\/+$/, '');
+    try {
+      await axios.post(
+        `${serverUrl}/api/license/deactivate`,
+        { licenseKey: stored.licenseKey, hwid },
+        { timeout: 6000, validateStatus: () => true }
+      );
+    } catch { /* ignore remote network error on deactivate */ }
+  }
+  clearStoredLicense();
+  return getLocalLicenseStatus();
+}

@@ -15,12 +15,61 @@ import {
   Info,
   ImagePlus,
   X,
+  Shuffle,
+  Sparkles,
 } from 'lucide-react';
 import { MessageVariation, CsvParseResult, CsvRow } from '@/types/automation';
 import {
   validateVariablesAgainstHeaders,
   renderMessageTemplate,
 } from '@/lib/template-engine';
+
+const SPINTAX_BLOCK_REGEX = /\{([^{}\r\n]+\|[^{}\r\n]+)\}/g;
+
+const SPINTAX_PRESETS = [
+  { label: 'Greeting', snippet: '{Hello|Hi|Hey}' },
+  { label: 'Follow-up', snippet: '{quick question|brief update|checking in}' },
+  { label: 'CTA', snippet: '{let me know|happy to chat|reply if interested}' },
+];
+
+function extractSpintaxBlocks(text: string): string[][] {
+  if (!text) return [];
+  const blocks: string[][] = [];
+  const regex = new RegExp(SPINTAX_BLOCK_REGEX.source, 'g');
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(text)) !== null) {
+    const options = m[1].split('|').map((s) => s.trim()).filter(Boolean);
+    if (options.length > 1) blocks.push(options);
+  }
+  return blocks;
+}
+
+function resolveSpintaxWithSeed(text: string, seed: number): string {
+  if (!text) return '';
+  let blockIdx = 0;
+  return text.replace(new RegExp(SPINTAX_BLOCK_REGEX.source, 'g'), (_full, inner) => {
+    const options = String(inner).split('|').map((s) => s.trim());
+    if (options.length === 0) return '';
+    const pick = options[(seed + blockIdx) % options.length];
+    blockIdx += 1;
+    return pick;
+  });
+}
+
+function renderPreviewWithSpintax(template: string, row: CsvRow, spinSeed: number): string {
+  // Temporarily protect {a|b} spintax blocks before variable interpolation, then resolve spintax
+  const placeholders: string[] = [];
+  const protectedTpl = template.replace(new RegExp(SPINTAX_BLOCK_REGEX.source, 'g'), (match) => {
+    const token = `__SPINTAX_${placeholders.length}__`;
+    placeholders.push(match);
+    return token;
+  });
+  let interpolated = renderMessageTemplate(protectedTpl, row);
+  placeholders.forEach((raw, idx) => {
+    interpolated = interpolated.replace(`__SPINTAX_${idx}__`, raw);
+  });
+  return resolveSpintaxWithSeed(interpolated, spinSeed);
+}
 
 interface MessageBuilderSectionProps {
   parseResult: CsvParseResult | null;
@@ -37,13 +86,24 @@ export function MessageBuilderSection({
 }: MessageBuilderSectionProps) {
   const [activeVariationIndex, setActiveVariationIndex] = useState(0);
   const [previewRowIndex, setPreviewRowIndex] = useState(0);
+  const [spinSeed, setSpinSeed] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const csvHeaders = parseResult?.headers || [];
   const rows = parseResult?.rows || [];
   const currentVariation = variations[activeVariationIndex] || variations[0];
 
-  const validation = validateVariablesAgainstHeaders(variations, csvHeaders);
+  const rawValidation = validateVariablesAgainstHeaders(variations, csvHeaders);
+  // Ignore spintax blocks like {Hello|Hi|Hey} if matched by single-brace variable regex
+  const filteredMissing = rawValidation.missingVariables.filter((v) => !v.includes('|'));
+  const validation = {
+    ...rawValidation,
+    missingVariables: filteredMissing,
+    isValid: filteredMissing.length === 0,
+  };
+
+  const spintaxBlocks = extractSpintaxBlocks(currentVariation?.content || '');
+  const spintaxVariantCount = spintaxBlocks.reduce((acc, opts) => acc * opts.length, 1);
 
   const handleTextareaChange = (val: string) => {
     const updated = [...variations];
@@ -78,25 +138,28 @@ export function MessageBuilderSection({
     }
   };
 
-  const insertVariableAtCursor = (varName: string) => {
-    const tag = `{{${varName}}}`;
+  const insertSnippetAtCursor = (snippet: string) => {
     const textarea = textareaRef.current;
     const currentText = currentVariation?.content || '';
     if (!textarea) {
-      handleTextareaChange(currentText + ' ' + tag);
+      handleTextareaChange(currentText ? `${currentText} ${snippet}` : snippet);
       return;
     }
 
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
-    const newText = currentText.substring(0, start) + tag + currentText.substring(end);
+    const newText = currentText.substring(0, start) + snippet + currentText.substring(end);
 
     handleTextareaChange(newText);
 
     setTimeout(() => {
       textarea.focus();
-      textarea.setSelectionRange(start + tag.length, start + tag.length);
+      textarea.setSelectionRange(start + snippet.length, start + snippet.length);
     }, 50);
+  };
+
+  const insertVariableAtCursor = (varName: string) => {
+    insertSnippetAtCursor(`{{${varName}}}`);
   };
 
   const handleImageUrlChange = (url: string) => {
@@ -122,8 +185,9 @@ export function MessageBuilderSection({
 
   const currentPreviewRow: CsvRow | null = rows[previewRowIndex] || rows[0] || null;
   const renderedPreviewText = currentPreviewRow
-    ? renderMessageTemplate(currentVariation?.content || '', currentPreviewRow)
-    : 'Upload CSV data to view live recipient preview.';
+    ? renderPreviewWithSpintax(currentVariation?.content || '', currentPreviewRow, spinSeed)
+    : resolveSpintaxWithSeed(currentVariation?.content || '', spinSeed) ||
+      'Upload CSV data to view live recipient preview.';
 
   return (
     <div className="glass-panel rounded-2xl p-6 shadow-2xl space-y-6">
@@ -270,6 +334,41 @@ export function MessageBuilderSection({
             </div>
           )}
 
+          {/* Quick Insert Spintax Anti-Ban Helper */}
+          <div className="space-y-1.5 pt-1 border-t border-white/5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[11px] text-white/60 font-medium flex items-center gap-1.5">
+                <Sparkles className="w-3 h-3 text-purple-400" />
+                <span>Spintax Anti-Ban Helper (randomly picks one option per recipient):</span>
+              </span>
+              {spintaxBlocks.length > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-500/35 text-purple-300 text-[10px] font-mono font-semibold">
+                  {spintaxBlocks.length} Spintax Block(s) • {spintaxVariantCount} Unique Variants
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {SPINTAX_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => insertSnippetAtCursor(preset.snippet)}
+                  className="px-2.5 py-1 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/35 text-purple-300 text-xs font-mono transition-all hover:scale-105 cursor-pointer"
+                  title={`Insert ${preset.snippet}`}
+                >
+                  + {preset.snippet}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => insertSnippetAtCursor('{Option 1|Option 2}')}
+                className="px-2.5 py-1 rounded-lg bg-[#081419] hover:bg-white/10 border border-white/15 text-white/70 hover:text-white text-xs font-mono transition-all cursor-pointer"
+              >
+                + Custom &#123;A|B&#125;
+              </button>
+            </div>
+          </div>
+
           {/* Image Attachment (per variation) */}
           <div className="space-y-2 pt-2 border-t border-white/10">
             <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
@@ -324,10 +423,21 @@ export function MessageBuilderSection({
         {/* Right Column: Live Recipient Message Preview */}
         <div className="space-y-3 bg-[#081419] p-4 rounded-xl border border-white/10 flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-3">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-3 gap-2 flex-wrap">
               <div className="flex items-center gap-2 text-xs font-semibold text-white">
                 <Eye className="w-4 h-4 text-[#06b6d4]" />
                 <span>Live Recipient Message Preview</span>
+                {spintaxBlocks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSpinSeed((s) => s + 1)}
+                    className="px-2 py-0.5 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/35 text-purple-200 text-[10px] font-mono flex items-center gap-1 transition-colors cursor-pointer"
+                    title="Preview a different random Spintax combination"
+                  >
+                    <Shuffle className="w-3 h-3" />
+                    <span>Spin Preview</span>
+                  </button>
+                )}
               </div>
 
               {rows.length > 0 && (

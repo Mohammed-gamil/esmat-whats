@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Plus,
   RefreshCw,
@@ -11,58 +11,177 @@ import {
   Layers,
   QrCode,
   Smartphone,
+  Ban,
+  Trash2,
+  X,
+  WifiOff,
 } from 'lucide-react';
 import { OpenWaSessionDto } from '@/types/openwa-session';
-import { OpenWaClient } from '@/lib/openwa-client';
 import { OpenWaSessionCard } from './OpenWaSessionCard';
 import { CreateSessionModal } from './CreateSessionModal';
+
+interface DisconnectAlert {
+  id: string;
+  name: string;
+  phone?: string | null;
+  status: string;
+  detectedAt: string;
+}
+
+interface DncEntry {
+  id: string;
+  phone: string;
+  reason?: string;
+  source?: string;
+  createdAt?: string;
+}
+
+function isWorkingStatus(status?: string | null): boolean {
+  const st = (status || '').toLowerCase();
+  return st === 'ready' || st === 'working' || st === 'connected' || st === 'authenticated';
+}
+
+function isDroppedStatus(status?: string | null): boolean {
+  const st = (status || '').toLowerCase();
+  return st === 'disconnected' || st === 'action_required' || st === 'failed' || st === 'stopped';
+}
 
 export function OpenWaSessionsView() {
   const [sessions, setSessions] = useState<OpenWaSessionDto[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [globalError, setGlobalError] = useState<string | null>(null);
+  const [gatewayReachable, setGatewayReachable] = useState<boolean | null>(null);
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [isLivePolling, setIsLivePolling] = useState<boolean>(true);
   const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
 
+  // Disconnect alert tracking
+  const [disconnectAlerts, setDisconnectAlerts] = useState<DisconnectAlert[]>([]);
+  const prevStatusMapRef = useRef<Record<string, string>>({});
+
+  // DNC / Opt-Out Blacklist Drawer state
+  const [showDncDrawer, setShowDncDrawer] = useState<boolean>(false);
+  const [dncEntries, setDncEntries] = useState<DncEntry[]>([]);
+  const [dncLoading, setDncLoading] = useState<boolean>(false);
+  const [dncError, setDncError] = useState<string | null>(null);
+  const [dncSearch, setDncSearch] = useState<string>('');
+  const [newDncPhone, setNewDncPhone] = useState<string>('');
+  const [newDncReason, setNewDncReason] = useState<string>('manual');
+  const [dncActionLoading, setDncActionLoading] = useState<boolean>(false);
+
   const pollingTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const inFlightRef = useRef<boolean>(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Fetch all sessions seamlessly via server proxy endpoint
-  const fetchSessionsList = async (isManual = false) => {
-    if (isManual) setLoading(true);
-    setGlobalError(null);
+  const notifyDisconnectDesktop = useCallback((session: OpenWaSessionDto) => {
+    fetch('/api/electron/notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'WhatsApp Session Disconnected',
+        message: `Session "${session.name}" (${session.phone || session.id}) changed to ${session.status}. Please reconnect.`,
+        type: 'warning',
+      }),
+    }).catch(() => {});
+  }, []);
 
-    try {
-      // 1. Try server proxy route first (zero browser CORS or mixed-content issues)
-      const proxyRes = await fetch('/api/whatsapp/sessions-proxy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'list' }),
+  const checkSessionDrops = useCallback(
+    (nextSessions: OpenWaSessionDto[]) => {
+      const prevMap = prevStatusMapRef.current;
+      const nextMap: Record<string, string> = {};
+      const newDrops: DisconnectAlert[] = [];
+      const recoveredIds = new Set<string>();
+
+      nextSessions.forEach((s) => {
+        const prevStatus = prevMap[s.id];
+        if (prevStatus && isWorkingStatus(prevStatus) && isDroppedStatus(s.status)) {
+          newDrops.push({
+            id: s.id,
+            name: s.name,
+            phone: s.phone,
+            status: s.status,
+            detectedAt: new Date().toLocaleTimeString(),
+          });
+          notifyDisconnectDesktop(s);
+        } else if (isWorkingStatus(s.status)) {
+          recoveredIds.add(s.id);
+        }
+        nextMap[s.id] = s.status;
       });
 
-      const data = await proxyRes.json();
-      if (data.success && Array.isArray(data.sessions)) {
-        setSessions(data.sessions);
-      } else if (data.error) {
-        setGlobalError(data.error);
-      } else {
-        const client = new OpenWaClient();
-        const directSessions = await client.fetchSessions();
-        setSessions(directSessions);
-      }
-    } catch (err: any) {
-      setGlobalError(
-        err.message ||
-          'Unable to connect to WhatsApp Gateway server. Please ensure the gateway process is running.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+      prevStatusMapRef.current = nextMap;
 
-  // Setup live polling every 3 seconds
+      if (newDrops.length > 0 || recoveredIds.size > 0) {
+        setDisconnectAlerts((prev) => {
+          const remaining = prev.filter(
+            (a) => !recoveredIds.has(a.id) && !newDrops.some((d) => d.id === a.id)
+          );
+          return [...newDrops, ...remaining];
+        });
+      }
+    },
+    [notifyDisconnectDesktop]
+  );
+
+  // Fetch all sessions seamlessly via authenticated server proxy endpoint with overlap & abort guard
+  const fetchSessionsList = useCallback(
+    async (isManual = false) => {
+      if (!isManual && inFlightRef.current) {
+        return;
+      }
+
+      if (isManual && abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      inFlightRef.current = true;
+
+      if (isManual) {
+        setLoading(true);
+        setGlobalError(null);
+      }
+
+      try {
+        const proxyRes = await fetch('/api/whatsapp/sessions-proxy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'list' }),
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+
+        const data = await proxyRes.json().catch(() => ({}));
+        if (!proxyRes.ok || !data.success) {
+          throw new Error(data.error || `Gateway proxy error (Status ${proxyRes.status})`);
+        }
+
+        const list: OpenWaSessionDto[] = Array.isArray(data.sessions) ? data.sessions : [];
+        setSessions(list);
+        setGlobalError(null);
+        setGatewayReachable(true);
+        checkSessionDrops(list);
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+        setGatewayReachable(false);
+        setGlobalError(
+          err?.message ||
+            'Unable to connect to WhatsApp Gateway server. Please ensure the gateway process is running.'
+        );
+      } finally {
+        if (abortControllerRef.current === controller) {
+          inFlightRef.current = false;
+          setLoading(false);
+        }
+      }
+    },
+    [checkSessionDrops]
+  );
+
+  // Setup live polling every 3 seconds with cleanup abort
   useEffect(() => {
     fetchSessionsList(true);
 
@@ -76,24 +195,95 @@ export function OpenWaSessionsView() {
 
     return () => {
       if (pollingTimerRef.current) clearInterval(pollingTimerRef.current);
+      if (abortControllerRef.current) abortControllerRef.current.abort();
     };
-  }, [isLivePolling]);
+  }, [isLivePolling, fetchSessionsList]);
+
+  // DNC Drawer helpers
+  const loadDncList = useCallback(async () => {
+    setDncLoading(true);
+    setDncError(null);
+    try {
+      const res = await fetch('/api/whatsapp/dnc', { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || `Failed to load DNC list (Status ${res.status})`);
+      }
+      const list = data.contacts || data.dnc || data.items || data.list || [];
+      setDncEntries(Array.isArray(list) ? list : []);
+    } catch (err: any) {
+      setDncError(err?.message || 'Failed to load DNC blacklist');
+    } finally {
+      setDncLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (showDncDrawer) {
+      loadDncList();
+    }
+  }, [showDncDrawer, loadDncList]);
+
+  const handleAddDnc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const phone = newDncPhone.trim();
+    if (!phone) return;
+    setDncActionLoading(true);
+    setDncError(null);
+    try {
+      const res = await fetch('/api/whatsapp/dnc', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone,
+          reason: newDncReason.trim() || 'manual',
+          source: 'manual',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || 'Failed to add number to DNC blacklist');
+      }
+      setNewDncPhone('');
+      await loadDncList();
+    } catch (err: any) {
+      setDncError(err?.message || 'Failed to add DNC entry');
+    } finally {
+      setDncActionLoading(false);
+    }
+  };
+
+  const handleRemoveDnc = async (entry: DncEntry) => {
+    setDncActionLoading(true);
+    setDncError(null);
+    try {
+      const res = await fetch(
+        `/api/whatsapp/dnc?id=${encodeURIComponent(entry.id)}&phone=${encodeURIComponent(entry.phone)}`,
+        {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: entry.id, phone: entry.phone }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || 'Failed to remove DNC entry');
+      }
+      setDncEntries((prev) => prev.filter((item) => item.id !== entry.id && item.phone !== entry.phone));
+    } catch (err: any) {
+      setDncError(err?.message || 'Failed to remove DNC entry');
+    } finally {
+      setDncActionLoading(false);
+    }
+  };
 
   // Metric Computations
   const totalSessions = sessions.length;
-  const readyCount = sessions.filter((s) => {
-    const st = (s.status || '').toLowerCase();
-    return st === 'ready' || st === 'working' || st === 'connected';
-  }).length;
-
+  const readyCount = sessions.filter((s) => isWorkingStatus(s.status)).length;
   const qrReadyCount = sessions.filter(
     (s) => (s.status || '').toLowerCase() === 'qr_ready'
   ).length;
-
-  const issueCount = sessions.filter((s) => {
-    const st = (s.status || '').toLowerCase();
-    return st === 'disconnected' || st === 'action_required' || st === 'failed';
-  }).length;
+  const issueCount = sessions.filter((s) => isDroppedStatus(s.status)).length;
 
   // Filtered Sessions List
   const filteredSessions = sessions.filter((s) => {
@@ -106,12 +296,43 @@ export function OpenWaSessionsView() {
 
     const st = (s.status || '').toLowerCase();
     let matchFilter = true;
-    if (filterStatus === 'ready') matchFilter = st === 'ready' || st === 'working' || st === 'connected';
+    if (filterStatus === 'ready') matchFilter = isWorkingStatus(st);
     if (filterStatus === 'qr_ready') matchFilter = st === 'qr_ready';
-    if (filterStatus === 'issues') matchFilter = st === 'disconnected' || st === 'action_required' || st === 'failed';
+    if (filterStatus === 'issues') matchFilter = isDroppedStatus(st);
 
     return matchQuery && matchFilter;
   });
+
+  const filteredDnc = dncEntries.filter((entry) => {
+    const q = dncSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      entry.phone.toLowerCase().includes(q) ||
+      (entry.reason || '').toLowerCase().includes(q) ||
+      (entry.source || '').toLowerCase().includes(q)
+    );
+  });
+
+  // Accurate gateway status badge
+  const gatewayBadge = globalError
+    ? {
+        label: 'Gateway Error / Offline',
+        className: 'bg-rose-500/15 text-rose-300 border-rose-500/35',
+      }
+    : !isLivePolling
+    ? {
+        label: 'Polling Paused',
+        className: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
+      }
+    : gatewayReachable === null
+    ? {
+        label: 'Connecting...',
+        className: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35',
+      }
+    : {
+        label: 'Gateway Connected (Live 3s)',
+        className: 'bg-[#10b981]/15 text-[#10b981] border-[#10b981]/30',
+      };
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
@@ -122,31 +343,42 @@ export function OpenWaSessionsView() {
             <Smartphone className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="text-lg font-bold text-white flex items-center gap-2">
+            <h2 className="text-lg font-bold text-white flex items-center gap-2 flex-wrap">
               <span>WhatsApp Sessions Manager</span>
-              <span className="px-2.5 py-0.5 rounded-full bg-[#10b981]/15 text-[#10b981] text-xs border border-[#10b981]/30 font-mono font-semibold">
-                Live Status Active
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-xs border font-mono font-semibold ${gatewayBadge.className}`}
+              >
+                {gatewayBadge.label}
               </span>
             </h2>
             <p className="text-xs text-white/50">
-              Manage WhatsApp sessions, scan QR codes, and monitor device authentication
+              Manage WhatsApp sessions, scan QR codes, monitor connection drops, and manage opt-out DNC list
             </p>
           </div>
         </div>
 
         {/* Primary Actions & Controls */}
-        <div className="flex items-center gap-3 flex-wrap">
+        <div className="flex items-center gap-2.5 flex-wrap">
           <button
             onClick={() => setShowCreateModal(true)}
-            className="px-5 py-2.5 text-xs font-bold rounded-xl bg-brand-gradient hover:opacity-90 text-white shadow-brand-glow transition-all flex items-center gap-2"
+            className="px-4 py-2.5 text-xs font-bold rounded-xl bg-brand-gradient hover:opacity-90 text-white shadow-brand-glow transition-all flex items-center gap-2 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Create New Session</span>
           </button>
 
           <button
+            onClick={() => setShowDncDrawer(true)}
+            className="px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/35 transition-colors flex items-center gap-1.5 cursor-pointer"
+            title="View & Manage Do-Not-Contact / Opt-Out Blacklist"
+          >
+            <Ban className="w-3.5 h-3.5" />
+            <span>DNC Blacklist</span>
+          </button>
+
+          <button
             onClick={() => setIsLivePolling(!isLivePolling)}
-            className={`px-3 py-2 text-xs font-mono rounded-xl border transition-all flex items-center gap-1.5 ${
+            className={`px-3 py-2.5 text-xs font-mono rounded-xl border transition-all flex items-center gap-1.5 cursor-pointer ${
               isLivePolling
                 ? 'bg-[#10b981]/15 text-[#10b981] border-[#10b981]/30 font-semibold'
                 : 'bg-[#081419] text-white/50 border-white/10'
@@ -160,13 +392,41 @@ export function OpenWaSessionsView() {
           <button
             onClick={() => fetchSessionsList(true)}
             disabled={loading}
-            className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[#081419] hover:bg-white/10 text-white/70 hover:text-white border border-white/10 transition-colors flex items-center gap-1.5"
+            className="px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-[#081419] hover:bg-white/10 text-white/70 hover:text-white border border-white/10 transition-colors flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </button>
         </div>
       </div>
+
+      {/* Disconnect Alert Banner (when a previously WORKING session drops) */}
+      {disconnectAlerts.length > 0 && (
+        <div className="p-4 rounded-xl bg-amber-500/15 border border-amber-500/45 text-amber-100 space-y-2 shadow-lg">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold text-xs text-amber-200">
+              <WifiOff className="w-4 h-4 text-amber-400 shrink-0 animate-pulse" />
+              <span>Session Disconnect Alert ({disconnectAlerts.length})</span>
+            </div>
+            <button
+              onClick={() => setDisconnectAlerts([])}
+              className="text-xs text-amber-300/80 hover:text-white flex items-center gap-1 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Dismiss</span>
+            </button>
+          </div>
+          <div className="space-y-1 pl-6">
+            {disconnectAlerts.map((alert) => (
+              <p key={alert.id} className="text-xs text-amber-100/90 font-mono">
+                • Session <strong>{alert.name}</strong> ({alert.phone || alert.id}) dropped to{' '}
+                <span className="text-rose-300 font-bold uppercase">{alert.status}</span> at{' '}
+                {alert.detectedAt}. Campaigns using this session will pause/fail until reconnected.
+              </p>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Global Error Banner */}
       {globalError && (
@@ -292,9 +552,9 @@ export function OpenWaSessionsView() {
             <OpenWaSessionCard
               key={session.id}
               session={session}
-              baseUrl="http://localhost:2785/api"
+              baseUrl=""
               apiKey=""
-              onRefresh={() => fetchSessionsList(false)}
+              onRefresh={() => fetchSessionsList(true)}
               onActionError={(err) => setGlobalError(err)}
             />
           ))}
@@ -304,11 +564,142 @@ export function OpenWaSessionsView() {
       {/* Create Session Modal */}
       {showCreateModal && (
         <CreateSessionModal
-          baseUrl="http://localhost:2785/api"
+          baseUrl=""
           apiKey=""
           onClose={() => setShowCreateModal(false)}
-          onSessionCreated={() => fetchSessionsList(false)}
+          onSessionCreated={() => fetchSessionsList(true)}
         />
+      )}
+
+      {/* DNC / Opt-Out Blacklist Drawer */}
+      {showDncDrawer && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex justify-end">
+          <div className="w-full max-w-md bg-[#0d2530] border-l border-white/15 h-full flex flex-col shadow-2xl">
+            <div className="p-5 border-b border-white/10 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center text-rose-400">
+                  <Ban className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-white">DNC / Opt-Out Blacklist</h3>
+                  <p className="text-[11px] text-white/50">
+                    Contacts blocked from bulk campaigns & AI auto-replies
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowDncDrawer(false)}
+                className="p-1.5 rounded-lg bg-[#081419] hover:bg-white/10 text-white/60 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 border-b border-white/10 space-y-3 bg-[#081419]/60">
+              <form onSubmit={handleAddDnc} className="space-y-2">
+                <label className="text-[11px] font-semibold text-slate-200 block">
+                  Add Number to Do-Not-Contact List:
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={newDncPhone}
+                    onChange={(e) => setNewDncPhone(e.target.value)}
+                    placeholder="e.g. +14155550199"
+                    className="flex-1 bg-[#081419] border border-white/10 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#f05a28]"
+                  />
+                  <select
+                    value={newDncReason}
+                    onChange={(e) => setNewDncReason(e.target.value)}
+                    className="bg-[#081419] border border-white/10 rounded-lg px-2 py-2 text-xs text-white focus:outline-none"
+                  >
+                    <option value="manual">Manual</option>
+                    <option value="opt_out">Opt-Out</option>
+                    <option value="complaint">Complaint</option>
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={dncActionLoading || !newDncPhone.trim()}
+                    className="px-3 py-2 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
+                  >
+                    Block
+                  </button>
+                </div>
+              </form>
+
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-white/40 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={dncSearch}
+                  onChange={(e) => setDncSearch(e.target.value)}
+                  placeholder="Filter blacklisted numbers..."
+                  className="w-full bg-[#081419] border border-white/10 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#06b6d4]"
+                />
+              </div>
+
+              {dncError && (
+                <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs">
+                  {dncError}
+                </div>
+              )}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2 scrollbar-thin">
+              {dncLoading ? (
+                <div className="p-8 text-center text-xs text-white/50 font-mono space-y-2">
+                  <RefreshCw className="w-5 h-5 animate-spin mx-auto text-[#ff8c5a]" />
+                  <div>Loading DNC blacklist...</div>
+                </div>
+              ) : filteredDnc.length === 0 ? (
+                <div className="p-8 text-center text-xs text-white/40 font-mono">
+                  {dncEntries.length === 0
+                    ? 'No contacts are currently on the Do-Not-Contact blacklist.'
+                    : 'No entries match your filter.'}
+                </div>
+              ) : (
+                filteredDnc.map((entry) => (
+                  <div
+                    key={entry.id || entry.phone}
+                    className="p-3 rounded-xl bg-[#081419] border border-white/10 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-mono font-bold text-white truncate">
+                        {entry.phone}
+                      </div>
+                      <div className="text-[10px] text-white/50 font-mono flex items-center gap-2 mt-0.5">
+                        <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/25 uppercase">
+                          {entry.reason || 'opt_out'}
+                        </span>
+                        {entry.source && <span>via {entry.source}</span>}
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => handleRemoveDnc(entry)}
+                      disabled={dncActionLoading}
+                      className="p-1.5 rounded-lg bg-white/5 hover:bg-rose-500/20 text-white/50 hover:text-rose-300 transition-colors cursor-pointer"
+                      title="Remove from DNC blacklist"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="p-4 border-t border-white/10 flex items-center justify-between text-xs text-white/50 font-mono">
+              <span>{dncEntries.length} Total Blocked</span>
+              <button
+                onClick={loadDncList}
+                disabled={dncLoading}
+                className="text-cyan-400 hover:text-cyan-300 flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className={`w-3 h-3 ${dncLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

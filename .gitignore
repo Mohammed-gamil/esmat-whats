@@ -41,3 +41,11 @@ openwa/dist
 openwa/.wwebjs_cache
 openwa/data
 openwa/.wwebjs_auth
+openwa/.chrome
+/openwa-bundle
+
+# License server secrets & runtime database (never commit)
+license-server/data/
+license-server/.env
+license-server/.env.keys
+.vault-key

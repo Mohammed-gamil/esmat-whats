@@ -27,6 +27,14 @@ export interface AiAgentDecision {
   intent?: "pricing" | "demo" | "opt_out" | "question" | "general" | "brochure";
   leadScore?: number;      /// 0–100 interest score delta for this turn
   attachmentUrl?: string;  /// PDF/file URL to send alongside text response
+  source?: "faq" | "llm" | "guardrail" | "fallback";
+  tokensUsed?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cachedTokens?: number;
+  latencyMs?: number;
+  provider?: string;
+  model?: string;
 }
 
 export interface WhatsAppAgentSettings {
