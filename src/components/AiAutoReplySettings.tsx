@@ -22,6 +22,8 @@ import {
   MessageSquare,
   Cpu,
 } from 'lucide-react';
+import { CountryCodeSelector } from './CountryCodeSelector';
+import { AUTO_COUNTRY_CODE } from '@/lib/country-codes';
 
 interface FaqRule {
   id: string;
@@ -227,7 +229,10 @@ export function AiAutoReplySettings() {
           hourlySendLimit: Number(hourlySendLimit),
           batchPauseEvery: Number(batchPauseEvery),
           batchPauseMinutes: Number(batchPauseMinutes),
-          defaultCountryCode: defaultCountryCode.replace(/[^\d]/g, '') || '20',
+          defaultCountryCode:
+            defaultCountryCode.trim().toLowerCase() === AUTO_COUNTRY_CODE
+              ? AUTO_COUNTRY_CODE
+              : defaultCountryCode.replace(/[^\d]/g, '') || AUTO_COUNTRY_CODE,
           faqRules: faqRules.map(({ keywordsText, ...rest }) => ({
             ...rest,
             keywords: (keywordsText ?? rest.keywords.join(', '))
@@ -376,7 +381,7 @@ export function AiAutoReplySettings() {
   if (loading) {
     return (
       <div className="glass-panel rounded-2xl p-12 flex items-center justify-center gap-3 text-white/60">
-        <Loader2 className="w-5 h-5 animate-spin text-[#f05a28]" />
+        <Loader2 className="w-5 h-5 animate-spin text-[#00a884]" />
         <span className="text-sm">Loading AI Auto-Reply engine...</span>
       </div>
     );
@@ -410,13 +415,13 @@ export function AiAutoReplySettings() {
         </div>
 
         <div className="flex items-center gap-3 flex-wrap">
-          <div className="px-3 py-1.5 rounded-xl bg-[#081419] border border-white/10 text-xs flex items-center gap-3">
+          <div className="px-3 py-1.5 rounded-xl bg-[#0b141a] border border-white/10 text-xs flex items-center gap-3">
             <span className="text-white/50">
               Replies: <strong className="text-white">{totalRepliesSent.toLocaleString()}</strong>
             </span>
             <span className="text-white/20">|</span>
             <span className="text-white/50">
-              Tokens: <strong className="text-[#ff8c5a]">{totalTokensUsed.toLocaleString()}</strong>
+              Tokens: <strong className="text-[#25D366]">{totalTokensUsed.toLocaleString()}</strong>
             </span>
           </div>
 
@@ -426,16 +431,16 @@ export function AiAutoReplySettings() {
             disabled={syncingWebhooks}
             className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
-            {syncingWebhooks ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Webhook className="w-3.5 h-3.5 text-[#ff8c5a]" />}
+            {syncingWebhooks ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Webhook className="w-3.5 h-3.5 text-[#25D366]" />}
             <span>Sync Webhooks</span>
           </button>
 
-          <label className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#081419] border border-white/10 cursor-pointer text-xs font-semibold">
+          <label className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#0b141a] border border-white/10 cursor-pointer text-xs font-semibold">
             <input
               type="checkbox"
               checked={autoReply}
               onChange={(e) => setAutoReply(e.target.checked)}
-              className="accent-[#f05a28] w-4 h-4"
+              className="accent-[#00a884] w-4 h-4"
             />
             <span>Auto-Reply Enabled</span>
           </label>
@@ -472,7 +477,7 @@ export function AiAutoReplySettings() {
           <section className="glass-panel rounded-2xl p-5 border border-white/10 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-[#ff8c5a]" />
+                <KeyRound className="w-4 h-4 text-[#25D366]" />
                 <span>1. Your LLM API Configuration (AES-256 Encrypted)</span>
               </h3>
               {hasApiKey && (
@@ -488,7 +493,7 @@ export function AiAutoReplySettings() {
                 <select
                   value={llmProvider}
                   onChange={(e) => handleProviderChange(e.target.value)}
-                  className="w-full bg-[#081419] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#f05a28]"
+                  className="w-full bg-[#0b141a] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00a884]"
                 >
                   {Object.values(presets).map((p) => (
                     <option key={p.id} value={p.id}>
@@ -505,7 +510,7 @@ export function AiAutoReplySettings() {
                   value={llmModel}
                   onChange={(e) => setLlmModel(e.target.value)}
                   placeholder={currentPreset?.defaultModel || 'gpt-4o-mini'}
-                  className="w-full bg-[#081419] border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#f05a28]"
+                  className="w-full bg-[#0b141a] border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#00a884]"
                 />
                 <datalist id="llm-model-suggestions">
                   {(currentPreset?.models || []).map((m) => (
@@ -524,7 +529,7 @@ export function AiAutoReplySettings() {
                     value={llmApiKey}
                     onChange={(e) => setLlmApiKey(e.target.value)}
                     placeholder={currentPreset?.apiKeyPlaceholder || 'Paste your API key...'}
-                    className="w-full bg-[#081419] border border-white/15 rounded-xl pl-3 pr-10 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#f05a28]"
+                    className="w-full bg-[#0b141a] border border-white/15 rounded-xl pl-3 pr-10 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#00a884]"
                   />
                   <button
                     type="button"
@@ -569,7 +574,7 @@ export function AiAutoReplySettings() {
                   value={llmBaseUrl}
                   onChange={(e) => setLlmBaseUrl(e.target.value)}
                   placeholder="http://localhost:11434/v1/chat/completions"
-                  className="w-full bg-[#081419] border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#f05a28]"
+                  className="w-full bg-[#0b141a] border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#00a884]"
                 />
               </div>
             )}
@@ -584,7 +589,7 @@ export function AiAutoReplySettings() {
                   step={0.1}
                   value={llmTemperature}
                   onChange={(e) => setLlmTemperature(Number(e.target.value))}
-                  className="w-full accent-[#f05a28]"
+                  className="w-full accent-[#00a884]"
                 />
               </div>
               <div>
@@ -595,7 +600,7 @@ export function AiAutoReplySettings() {
                   max={2000}
                   value={llmMaxTokens}
                   onChange={(e) => setLlmMaxTokens(Number(e.target.value))}
-                  className="w-full bg-[#081419] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                  className="w-full bg-[#0b141a] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
                 />
               </div>
             </div>
@@ -612,7 +617,7 @@ export function AiAutoReplySettings() {
                       setLlmFallbackModel(presets[nextFb].defaultModel);
                     }
                   }}
-                  className="w-full bg-[#081419] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                  className="w-full bg-[#0b141a] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
                 >
                   <option value="">None</option>
                   {Object.values(presets).map((p) => (
@@ -629,7 +634,7 @@ export function AiAutoReplySettings() {
                   value={llmFallbackModel}
                   onChange={(e) => setLlmFallbackModel(e.target.value)}
                   placeholder={presets[llmFallbackProvider]?.defaultModel || 'e.g. gpt-4o-mini'}
-                  className="w-full bg-[#081419] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                  className="w-full bg-[#0b141a] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
                 />
                 <datalist id="llm-fallback-model-suggestions">
                   {(presets[llmFallbackProvider]?.models || []).map((m) => (
@@ -645,7 +650,7 @@ export function AiAutoReplySettings() {
                     value={llmFallbackApiKey}
                     onChange={(e) => setLlmFallbackApiKey(e.target.value)}
                     placeholder="Optional backup key"
-                    className="w-full bg-[#081419] border border-white/15 rounded-lg pl-2.5 pr-7 py-1.5 text-xs font-mono text-white"
+                    className="w-full bg-[#0b141a] border border-white/15 rounded-lg pl-2.5 pr-7 py-1.5 text-xs font-mono text-white"
                   />
                   <button
                     type="button"
@@ -662,7 +667,7 @@ export function AiAutoReplySettings() {
           {/* 2. Business Profile & Knowledge Base */}
           <section className="glass-panel rounded-2xl p-5 border border-white/10 space-y-4">
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#ff8c5a]" />
+              <Sparkles className="w-4 h-4 text-[#25D366]" />
               <span>2. Business Persona & Knowledge Base</span>
             </h3>
 
@@ -673,7 +678,7 @@ export function AiAutoReplySettings() {
                   value={businessName}
                   onChange={(e) => setBusinessName(e.target.value)}
                   placeholder="e.g. Horizon Dental Clinic"
-                  className="w-full bg-[#081419] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#f05a28]"
+                  className="w-full bg-[#0b141a] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00a884]"
                 />
               </div>
               <div>
@@ -681,7 +686,7 @@ export function AiAutoReplySettings() {
                 <select
                   value={aiTone}
                   onChange={(e) => setAiTone(e.target.value)}
-                  className="w-full bg-[#081419] border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
+                  className="w-full bg-[#0b141a] border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
                 >
                   <option value="friendly_professional">Friendly & Professional</option>
                   <option value="casual_egyptian">Casual Egyptian Arabic</option>
@@ -695,7 +700,7 @@ export function AiAutoReplySettings() {
                 <select
                   value={aiLanguage}
                   onChange={(e) => setAiLanguage(e.target.value as 'auto' | 'ar' | 'en')}
-                  className="w-full bg-[#081419] border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
+                  className="w-full bg-[#0b141a] border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
                 >
                   <option value="auto">Auto-Match Customer Language</option>
                   <option value="ar">Force Arabic</option>
@@ -710,7 +715,7 @@ export function AiAutoReplySettings() {
                 value={businessDescription}
                 onChange={(e) => setBusinessDescription(e.target.value)}
                 placeholder="What do you sell / offer in 1-2 sentences?"
-                className="w-full bg-[#081419] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#f05a28]"
+                className="w-full bg-[#0b141a] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00a884]"
               />
             </div>
 
@@ -723,7 +728,7 @@ export function AiAutoReplySettings() {
                 value={businessKnowledgeBase}
                 onChange={(e) => setBusinessKnowledgeBase(e.target.value)}
                 placeholder="Paste your pricing, packages, delivery rules, booking link, and common answers here..."
-                className="w-full bg-[#081419] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#f05a28]"
+                className="w-full bg-[#0b141a] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00a884]"
               />
             </div>
 
@@ -734,7 +739,7 @@ export function AiAutoReplySettings() {
                   rows={3}
                   value={systemPrompt}
                   onChange={(e) => setSystemPrompt(e.target.value)}
-                  className="w-full bg-[#081419] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#f05a28]"
+                  className="w-full bg-[#0b141a] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00a884]"
                 />
               </div>
               <div>
@@ -744,7 +749,7 @@ export function AiAutoReplySettings() {
                   value={llmCustomPrompt}
                   onChange={(e) => setLlmCustomPrompt(e.target.value)}
                   placeholder="e.g. Never promise unapproved discounts. Always ask for phone or city before booking."
-                  className="w-full bg-[#081419] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#f05a28]"
+                  className="w-full bg-[#0b141a] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00a884]"
                 />
               </div>
             </div>
@@ -753,7 +758,7 @@ export function AiAutoReplySettings() {
           {/* 3. Optimization, Safety & Zero-Token FAQ Fast-Path */}
           <section className="glass-panel rounded-2xl p-5 border border-white/10 space-y-4">
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-[#ff8c5a]" />
+              <Sliders className="w-4 h-4 text-[#25D366]" />
               <span>3. Token Optimization & Human Takeover Controls</span>
             </h3>
 
@@ -767,7 +772,7 @@ export function AiAutoReplySettings() {
                   step={500}
                   value={debounceMs}
                   onChange={(e) => setDebounceMs(Number(e.target.value))}
-                  className="w-full bg-[#081419] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                  className="w-full bg-[#0b141a] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
                 />
               </div>
               <div>
@@ -778,7 +783,7 @@ export function AiAutoReplySettings() {
                   max={40}
                   value={maxHistoryTurns}
                   onChange={(e) => setMaxHistoryTurns(Number(e.target.value))}
-                  className="w-full bg-[#081419] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                  className="w-full bg-[#0b141a] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
                 />
               </div>
               <div>
@@ -789,7 +794,7 @@ export function AiAutoReplySettings() {
                   max={1440}
                   value={humanTakeoverMinutes}
                   onChange={(e) => setHumanTakeoverMinutes(Number(e.target.value))}
-                  className="w-full bg-[#081419] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                  className="w-full bg-[#0b141a] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
                 />
               </div>
               <div>
@@ -800,17 +805,17 @@ export function AiAutoReplySettings() {
                   max={3600}
                   value={cooldownSeconds}
                   onChange={(e) => setCooldownSeconds(Number(e.target.value))}
-                  className="w-full bg-[#081419] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                  className="w-full bg-[#0b141a] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
                 />
               </div>
             </div>
 
             {/* Anti-Ban Daily/Hourly Caps & Country Default */}
-            <div className="p-3.5 rounded-xl bg-[#081419] border border-white/10 space-y-3">
+            <div className="p-3.5 rounded-xl bg-[#0b141a] border border-white/10 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="text-xs font-semibold text-white">Anti-Ban Send Caps & Phone Normalization</div>
                 <span className="text-[11px] text-white/60 font-mono">
-                  Sent today: <strong className="text-[#ff8c5a]">{dailySentCount}</strong> / {dailySendLimit}
+                  Sent today: <strong className="text-[#25D366]">{dailySentCount}</strong> / {dailySendLimit}
                 </span>
               </div>
               <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
@@ -822,7 +827,7 @@ export function AiAutoReplySettings() {
                     max={10000}
                     value={dailySendLimit}
                     onChange={(e) => setDailySendLimit(Number(e.target.value))}
-                    className="w-full bg-[#0a191e] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                    className="w-full bg-[#0b141a] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
                   />
                 </div>
                 <div>
@@ -833,7 +838,7 @@ export function AiAutoReplySettings() {
                     max={2000}
                     value={hourlySendLimit}
                     onChange={(e) => setHourlySendLimit(Number(e.target.value))}
-                    className="w-full bg-[#0a191e] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                    className="w-full bg-[#0b141a] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
                   />
                 </div>
                 <div>
@@ -844,7 +849,7 @@ export function AiAutoReplySettings() {
                     max={500}
                     value={batchPauseEvery}
                     onChange={(e) => setBatchPauseEvery(Number(e.target.value))}
-                    className="w-full bg-[#0a191e] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                    className="w-full bg-[#0b141a] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
                   />
                 </div>
                 <div>
@@ -855,18 +860,15 @@ export function AiAutoReplySettings() {
                     max={120}
                     value={batchPauseMinutes}
                     onChange={(e) => setBatchPauseMinutes(Number(e.target.value))}
-                    className="w-full bg-[#0a191e] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                    className="w-full bg-[#0b141a] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
                   />
                 </div>
                 <div>
                   <label className="block text-[11px] text-white/55 mb-1">Default Country Code</label>
-                  <input
-                    type="text"
+                  <CountryCodeSelector
                     value={defaultCountryCode}
-                    onChange={(e) => setDefaultCountryCode(e.target.value.replace(/[^\d]/g, ''))}
-                    placeholder="20"
-                    maxLength={4}
-                    className="w-full bg-[#0a191e] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                    onChange={setDefaultCountryCode}
+                    compact
                   />
                 </div>
               </div>
@@ -881,7 +883,7 @@ export function AiAutoReplySettings() {
                 <input
                   value={handoverKeywords}
                   onChange={(e) => setHandoverKeywords(e.target.value)}
-                  className="w-full bg-[#081419] border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
+                  className="w-full bg-[#0b141a] border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
                 />
               </div>
 
@@ -891,7 +893,7 @@ export function AiAutoReplySettings() {
                     type="checkbox"
                     checked={ignoreGroups}
                     onChange={(e) => setIgnoreGroups(e.target.checked)}
-                    className="accent-[#f05a28] w-4 h-4"
+                    className="accent-[#00a884] w-4 h-4"
                   />
                   <span>Ignore WhatsApp Group messages (1-on-1 DMs only)</span>
                 </label>
@@ -900,7 +902,7 @@ export function AiAutoReplySettings() {
                     type="checkbox"
                     checked={activeHoursEnabled}
                     onChange={(e) => setActiveHoursEnabled(e.target.checked)}
-                    className="accent-[#f05a28] w-4 h-4"
+                    className="accent-[#00a884] w-4 h-4"
                   />
                   <Clock className="w-3.5 h-3.5 text-white/50" />
                   <span>Only reply with AI during active working hours</span>
@@ -909,14 +911,14 @@ export function AiAutoReplySettings() {
             </div>
 
             {activeHoursEnabled && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3 rounded-xl bg-[#081419] border border-white/10">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3 rounded-xl bg-[#0b141a] border border-white/10">
                 <div>
                   <label className="block text-[11px] text-white/55 mb-1">Start Time</label>
                   <input
                     type="time"
                     value={activeHoursStart}
                     onChange={(e) => setActiveHoursStart(e.target.value)}
-                    className="w-full bg-[#0a191e] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                    className="w-full bg-[#0b141a] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
                   />
                 </div>
                 <div>
@@ -925,7 +927,7 @@ export function AiAutoReplySettings() {
                     type="time"
                     value={activeHoursEnd}
                     onChange={(e) => setActiveHoursEnd(e.target.value)}
-                    className="w-full bg-[#0a191e] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                    className="w-full bg-[#0b141a] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
                   />
                 </div>
                 <div>
@@ -934,7 +936,7 @@ export function AiAutoReplySettings() {
                     value={outsideHoursMessage}
                     onChange={(e) => setOutsideHoursMessage(e.target.value)}
                     placeholder="We'll reply during business hours..."
-                    className="w-full bg-[#0a191e] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                    className="w-full bg-[#0b141a] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
                   />
                 </div>
               </div>
@@ -962,7 +964,7 @@ export function AiAutoReplySettings() {
               {faqRules.map((rule, idx) => (
                 <div
                   key={rule.id}
-                  className="p-3 rounded-xl bg-[#081419] border border-white/10 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-start"
+                  className="p-3 rounded-xl bg-[#0b141a] border border-white/10 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-start"
                 >
                   <div className="md:col-span-4">
                     <label className="block text-[10px] text-white/45 mb-1">Keywords (comma-separated)</label>
@@ -976,7 +978,7 @@ export function AiAutoReplySettings() {
                         );
                       }}
                       placeholder="location, address, العنوان"
-                      className="w-full bg-[#0a191e] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                      className="w-full bg-[#0b141a] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
                     />
                   </div>
                   <div className="md:col-span-7">
@@ -987,7 +989,7 @@ export function AiAutoReplySettings() {
                         setFaqRules((prev) => prev.map((r, i) => (i === idx ? { ...r, reply: e.target.value } : r)))
                       }
                       placeholder="Exact instant answer..."
-                      className="w-full bg-[#0a191e] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                      className="w-full bg-[#0b141a] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white"
                     />
                   </div>
                   <div className="md:col-span-1 flex items-center justify-end pt-5">
@@ -1010,7 +1012,7 @@ export function AiAutoReplySettings() {
         <div className="glass-panel rounded-2xl p-5 border border-white/10 flex flex-col h-[680px]">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
-              <MessageSquare className="w-4 h-4 text-[#ff8c5a]" />
+              <MessageSquare className="w-4 h-4 text-[#25D366]" />
               <div>
                 <h3 className="text-sm font-bold text-white">Live AI Playground</h3>
                 <p className="text-[11px] text-white/50">Test your prompt & FAQ rules before going live</p>
@@ -1044,7 +1046,7 @@ export function AiAutoReplySettings() {
                   className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs whitespace-pre-wrap ${
                     turn.role === 'user'
                       ? 'bg-brand-gradient text-white'
-                      : 'bg-[#081419] border border-white/10 text-white/90'
+                      : 'bg-[#0b141a] border border-white/10 text-white/90'
                   }`}
                 >
                   {turn.content}
@@ -1057,7 +1059,7 @@ export function AiAutoReplySettings() {
 
             {simLoading && (
               <div className="flex items-center gap-2 text-xs text-white/50">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#f05a28]" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00a884]" />
                 <span>Generating reply...</span>
               </div>
             )}
@@ -1068,7 +1070,7 @@ export function AiAutoReplySettings() {
               value={simInput}
               onChange={(e) => setSimInput(e.target.value)}
               placeholder="Type a simulated customer message..."
-              className="flex-1 bg-[#081419] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#f05a28]"
+              className="flex-1 bg-[#0b141a] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00a884]"
             />
             <button
               type="submit"

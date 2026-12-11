@@ -95,8 +95,24 @@ export interface AutomationExecutionState {
   remainingSecondsForNext: number;
   queue: RecipientQueueItem[];
   logs: ExecutionLog[];
+  campaignName?: string;
   sessionId?: string;
   scheduledAt?: string;
   startedAt?: string;
   completedAt?: string;
+}
+
+export interface SavedCampaignSummary {
+  id: string;
+  name: string;
+  status: AutomationExecutionState['status'];
+  totalRecipients: number;
+  sentCount: number;
+  failedCount: number;
+  skippedDncCount: number;
+  queuedCount: number;
+  sessionId?: string;
+  defaultCountryCode?: string;
+  updatedAt: string;
+  startedAt?: string;
 }

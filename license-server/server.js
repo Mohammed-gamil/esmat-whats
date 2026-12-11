@@ -244,14 +244,14 @@ const ADMIN_HTML = `<!doctype html>
 </head>
 <body>
   <div id="authModal" class="auth-overlay">
-    <div class="card auth-box">
+    <form id="authForm" class="card auth-box" onsubmit="event.preventDefault(); unlockAdmin();">
       <h2>Admin Sign In</h2>
       <p class="sub">Enter your <span class="mono">ADMIN_API_SECRET</span> to manage monthly licenses.</p>
       <label>Admin Secret</label>
-      <input id="secretInput" type="password" placeholder="Paste ADMIN_API_SECRET..." />
-      <button class="btn-primary" onclick="unlockAdmin()">Unlock Dashboard</button>
+      <input id="secretInput" type="password" placeholder="Paste ADMIN_API_SECRET..." autocomplete="current-password" />
+      <button id="unlockBtn" type="submit" class="btn-primary">Unlock Dashboard</button>
       <p id="authErr" style="color:#f87171;font-size:12px;margin-top:8px;"></p>
-    </div>
+    </form>
   </div>
 
   <div class="container">
@@ -351,17 +351,34 @@ const ADMIN_HTML = `<!doctype html>
       return data;
     }
 
+    function escHtml(val) {
+      return String(val == null ? '' : val)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
     async function unlockAdmin() {
       const val = document.getElementById('secretInput').value.trim();
-      if (!val) return;
+      if (!val) {
+        document.getElementById('authErr').textContent = 'Please enter your Admin Secret.';
+        return;
+      }
+      const btn = document.getElementById('unlockBtn');
+      btn.disabled = true;
+      btn.textContent = 'Unlocking...';
+      document.getElementById('authErr').textContent = '';
       sessionStorage.setItem('wa_admin_secret', val);
       try {
         await loadLicenses();
         document.getElementById('authModal').style.display = 'none';
-        document.getElementById('authErr').textContent = '';
       } catch (e) {
         sessionStorage.removeItem('wa_admin_secret');
-        document.getElementById('authErr').textContent = e.message;
+        document.getElementById('authErr').textContent = e.message || 'Sign in failed';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Unlock Dashboard';
       }
     }
 
@@ -415,10 +432,30 @@ const ADMIN_HTML = `<!doctype html>
       await loadLicenses();
     }
 
+    async function deleteKey(key) {
+      if (!confirm('Permanently delete license ' + key + '?')) return;
+      await api('/api/admin/licenses/' + encodeURIComponent(key), 'DELETE');
+      showToast('Deleted ' + key);
+      await loadLicenses();
+    }
+
     function copyKey(key) {
       navigator.clipboard?.writeText(key);
       showToast('Copied ' + key);
     }
+
+    document.getElementById('licBody').addEventListener('click', (ev) => {
+      const btn = ev.target.closest('button[data-action]');
+      if (!btn) return;
+      const action = btn.dataset.action;
+      const key = btn.dataset.key;
+      if (!key) return;
+      if (action === 'copy') copyKey(key);
+      else if (action === 'extend') extendKey(key, 30).catch((e) => alert(e.message));
+      else if (action === 'reset-hwid') resetHwid(key).catch((e) => alert(e.message));
+      else if (action === 'toggle-revoke') toggleRevoke(key, btn.dataset.active === 'true').catch((e) => alert(e.message));
+      else if (action === 'delete') deleteKey(key).catch((e) => alert(e.message));
+    });
 
     function renderTable() {
       const q = (document.getElementById('searchBox').value || '').toLowerCase();
@@ -448,17 +485,20 @@ const ADMIN_HTML = `<!doctype html>
         const badgeText = l.status !== 'active' ? 'REVOKED' : (isExpired ? 'EXPIRED' : daysLeft + 'd left');
         const seats = (l.hwids || []).length + ' / ' + (l.maxSeats || 1);
         const hwidPreview = (l.hwids || []).map((h) => h.hwid.slice(0, 10) + '...').join(', ') || 'Unbound';
+        const safeKey = escHtml(l.key);
+        const isActive = l.status === 'active';
         return '<tr>' +
-          '<td><div class="mono" style="font-weight:700;">' + l.key + '</div>' +
-          '<div class="sub">' + (l.plan || 'pro-monthly') + '</div></td>' +
-          '<td><div>' + (l.customerName || '-') + '</div><div class="sub">' + (l.customerEmail || '') + '</div></td>' +
-          '<td><span class="badge ' + badgeClass + '">' + badgeText + '</span><div class="sub">' + l.expiresAt.slice(0, 10) + '</div></td>' +
-          '<td><div>' + seats + '</div><div class="sub mono">' + hwidPreview + '</div></td>' +
+          '<td><div class="mono" style="font-weight:700;">' + safeKey + '</div>' +
+          '<div class="sub">' + escHtml(l.plan || 'pro-monthly') + '</div></td>' +
+          '<td><div>' + escHtml(l.customerName || '-') + '</div><div class="sub">' + escHtml(l.customerEmail || '') + '</div></td>' +
+          '<td><span class="badge ' + badgeClass + '">' + badgeText + '</span><div class="sub">' + escHtml(String(l.expiresAt || '').slice(0, 10)) + '</div></td>' +
+          '<td><div>' + seats + '</div><div class="sub mono">' + escHtml(hwidPreview) + '</div></td>' +
           '<td><div class="actions">' +
-            '<button class="btn-sm btn-ghost" onclick="copyKey(\\'' + l.key + '\\')">Copy</button>' +
-            '<button class="btn-sm btn-ok" onclick="extendKey(\\'' + l.key + '\\', 30)">+30d</button>' +
-            '<button class="btn-sm btn-warn" onclick="resetHwid(\\'' + l.key + '\\')">Reset HWID</button>' +
-            '<button class="btn-sm ' + (l.status === 'active' ? 'btn-bad' : 'btn-ok') + '" onclick="toggleRevoke(\\'' + l.key + '\\', ' + (l.status === 'active') + ')">' + (l.status === 'active' ? 'Revoke' : 'Restore') + '</button>' +
+            '<button class="btn-sm btn-ghost" data-action="copy" data-key="' + safeKey + '">Copy</button>' +
+            '<button class="btn-sm btn-ok" data-action="extend" data-key="' + safeKey + '">+30d</button>' +
+            '<button class="btn-sm btn-warn" data-action="reset-hwid" data-key="' + safeKey + '">Reset HWID</button>' +
+            '<button class="btn-sm ' + (isActive ? 'btn-bad' : 'btn-ok') + '" data-action="toggle-revoke" data-key="' + safeKey + '" data-active="' + isActive + '">' + (isActive ? 'Revoke' : 'Restore') + '</button>' +
+            '<button class="btn-sm btn-ghost" data-action="delete" data-key="' + safeKey + '">Delete</button>' +
           '</div></td>' +
         '</tr>';
       }).join('');

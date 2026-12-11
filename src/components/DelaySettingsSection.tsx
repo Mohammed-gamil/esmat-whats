@@ -9,7 +9,6 @@ import {
   Layers,
   Zap,
   Smartphone,
-  Globe,
   CalendarClock,
   Coffee,
   RefreshCw,
@@ -17,6 +16,8 @@ import {
 import { DelaySettings, MessageVariation } from '@/types/automation';
 import { OpenWaSessionDto } from '@/types/openwa-session';
 import { validateAndSanitizeDelay } from '@/lib/automation-engine';
+import { CountryCodeSelector } from './CountryCodeSelector';
+import { AUTO_COUNTRY_CODE, formatCountryCodeLabel } from '@/lib/country-codes';
 
 interface DelaySettingsSectionProps {
   delaySettings: DelaySettings;
@@ -41,21 +42,6 @@ const PRESET_RANGES = [
   { label: '60–120s', min: 60, max: 120, category: 'Ultra-Safe', icon: '🔒' },
 ];
 
-const COUNTRY_CODES = [
-  { code: '20', label: '+20 (Egypt)' },
-  { code: '1', label: '+1 (US / Canada)' },
-  { code: '44', label: '+44 (UK)' },
-  { code: '966', label: '+966 (Saudi Arabia)' },
-  { code: '971', label: '+971 (UAE)' },
-  { code: '965', label: '+965 (Kuwait)' },
-  { code: '974', label: '+974 (Qatar)' },
-  { code: '962', label: '+962 (Jordan)' },
-  { code: '49', label: '+49 (Germany)' },
-  { code: '33', label: '+33 (France)' },
-  { code: '91', label: '+91 (India)' },
-  { code: '61', label: '+61 (Australia)' },
-];
-
 function isSessionConnected(status?: string | null): boolean {
   const st = (status || '').toLowerCase();
   return st === 'ready' || st === 'working' || st === 'connected' || st === 'authenticated';
@@ -77,9 +63,6 @@ export function DelaySettingsSection({
   onChangeScheduledAt,
 }: DelaySettingsSectionProps) {
   const [warningMessage, setWarningMessage] = useState<string | null>(null);
-  const [customCountryInput, setCustomCountryInput] = useState<boolean>(
-    !COUNTRY_CODES.some((c) => c.code === defaultCountryCode)
-  );
 
   const minSec = Math.max(
     5,
@@ -145,13 +128,13 @@ export function DelaySettingsSection({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-4">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#f05a28]/15 border border-[#f05a28]/35 flex items-center justify-center text-[#ff8c5a] font-bold shadow-inner">
+          <div className="w-10 h-10 rounded-xl bg-[#00a884]/15 border border-[#00a884]/35 flex items-center justify-center text-[#25D366] font-bold shadow-inner">
             <Clock className="w-5 h-5" />
           </div>
           <div>
             <h2 className="text-lg font-bold text-white flex items-center gap-2 flex-wrap">
               <span>Step 4: Anti-Ban Pacing, Session & Scheduler</span>
-              <span className="px-2.5 py-0.5 rounded-full bg-[#f05a28]/15 text-[#ff8c5a] text-xs border border-[#f05a28]/35 font-mono font-semibold">
+              <span className="px-2.5 py-0.5 rounded-full bg-[#00a884]/15 text-[#25D366] text-xs border border-[#00a884]/35 font-mono font-semibold">
                 {minSec}s–{maxSec}s Jitter Active
               </span>
             </h2>
@@ -170,7 +153,7 @@ export function DelaySettingsSection({
       {/* Top Row: Session Picker, Country Code & Campaign Scheduler */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* Session Picker */}
-        <div className="p-4 rounded-xl bg-[#081419] border border-white/10 space-y-2">
+        <div className="p-4 rounded-xl bg-[#0b141a] border border-white/10 space-y-2">
           <div className="flex items-center justify-between">
             <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
               <Smartphone className="w-4 h-4 text-[#10b981]" />
@@ -193,7 +176,7 @@ export function DelaySettingsSection({
           <select
             value={selectedSessionId}
             onChange={(e) => onChangeSessionId(e.target.value)}
-            className="w-full bg-[#0d2530] border border-white/10 text-white text-xs rounded-lg px-3 py-2 font-mono focus:outline-none focus:border-[#f05a28]"
+            className="w-full bg-[#111b21] border border-white/10 text-white text-xs rounded-lg px-3 py-2 font-mono focus:outline-none focus:border-[#00a884]"
           >
             <option value="">Auto-Pick First Connected Session</option>
             {sessions.map((s) => (
@@ -217,61 +200,20 @@ export function DelaySettingsSection({
         </div>
 
         {/* Default Country Code */}
-        <div className="p-4 rounded-xl bg-[#081419] border border-white/10 space-y-2">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-              <Globe className="w-4 h-4 text-[#06b6d4]" />
-              <span>Default Country Code</span>
-            </label>
-            <button
-              type="button"
-              onClick={() => setCustomCountryInput(!customCountryInput)}
-              className="text-[10px] text-cyan-400 hover:underline cursor-pointer"
-            >
-              {customCountryInput ? 'Use Preset List' : 'Custom Code'}
-            </button>
-          </div>
-
-          {!customCountryInput ? (
-            <select
-              value={
-                COUNTRY_CODES.some((c) => c.code === defaultCountryCode)
-                  ? defaultCountryCode
-                  : '20'
-              }
-              onChange={(e) => onChangeCountryCode(e.target.value)}
-              className="w-full bg-[#0d2530] border border-white/10 text-white text-xs rounded-lg px-3 py-2 font-mono focus:outline-none focus:border-[#f05a28]"
-            >
-              {COUNTRY_CODES.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-mono text-white/50">+</span>
-              <input
-                type="text"
-                value={defaultCountryCode}
-                onChange={(e) => onChangeCountryCode(e.target.value.replace(/[^\d]/g, ''))}
-                placeholder="e.g. 20, 1, 44"
-                maxLength={4}
-                className="w-full bg-[#0d2530] border border-white/10 text-white text-xs rounded-lg px-3 py-2 font-mono focus:outline-none focus:border-[#f05a28]"
-              />
-            </div>
-          )}
-
-          <p className="text-[10px] text-white/45 font-mono">
-            Applied automatically when CSV phone numbers lack a country prefix.
-          </p>
+        <div className="p-4 rounded-xl bg-[#0b141a] border border-white/10 space-y-2">
+          <CountryCodeSelector
+            value={defaultCountryCode || AUTO_COUNTRY_CODE}
+            onChange={onChangeCountryCode}
+            label="Default Country Code"
+            helperText="Auto-detects world keys with +/00 or applies selected country when numbers lack a prefix."
+          />
         </div>
 
         {/* Campaign Scheduler */}
-        <div className="p-4 rounded-xl bg-[#081419] border border-white/10 space-y-2">
+        <div className="p-4 rounded-xl bg-[#0b141a] border border-white/10 space-y-2">
           <div className="flex items-center justify-between">
             <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-              <CalendarClock className="w-4 h-4 text-[#ff8c5a]" />
+              <CalendarClock className="w-4 h-4 text-[#25D366]" />
               <span>Campaign Schedule</span>
             </label>
             {scheduledAt && (
@@ -289,7 +231,7 @@ export function DelaySettingsSection({
             type="datetime-local"
             value={scheduledAt}
             onChange={(e) => onChangeScheduledAt(e.target.value)}
-            className="w-full bg-[#0d2530] border border-white/10 text-white text-xs rounded-lg px-3 py-2 font-mono focus:outline-none focus:border-[#f05a28]"
+            className="w-full bg-[#111b21] border border-white/10 text-white text-xs rounded-lg px-3 py-2 font-mono focus:outline-none focus:border-[#00a884]"
           />
 
           <p className="text-[10px] text-white/45 font-mono">
@@ -308,10 +250,10 @@ export function DelaySettingsSection({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-                <Zap className="w-4 h-4 text-[#ff8c5a]" />
+                <Zap className="w-4 h-4 text-[#25D366]" />
                 <span>Randomized Jitter Presets:</span>
               </span>
-              <span className="text-[11px] font-mono text-[#ff8c5a] font-bold">
+              <span className="text-[11px] font-mono text-[#25D366] font-bold">
                 {minSec}s – {maxSec}s
               </span>
             </div>
@@ -331,8 +273,8 @@ export function DelaySettingsSection({
                     }
                     className={`p-2.5 rounded-xl text-xs font-mono transition-all border flex flex-col items-center justify-center gap-1 cursor-pointer ${
                       isSelected
-                        ? 'bg-brand-gradient text-white border-[#ff8c5a] shadow-lg shadow-[#f05a28]/20 font-bold scale-[1.02]'
-                        : 'bg-[#081419] hover:bg-[#0d2530] text-slate-200 border-white/10 hover:border-white/20'
+                        ? 'bg-brand-gradient text-white border-[#25D366] shadow-lg shadow-[#00a884]/20 font-bold scale-[1.02]'
+                        : 'bg-[#0b141a] hover:bg-[#111b21] text-slate-200 border-white/10 hover:border-white/20'
                     }`}
                   >
                     <div className="flex items-center gap-1">
@@ -367,7 +309,7 @@ export function DelaySettingsSection({
                 onChange={(e) =>
                   updateDelayFields({ minDelaySeconds: parseInt(e.target.value, 10) || 5 })
                 }
-                className="w-full bg-[#081419] border border-white/10 rounded-xl p-2.5 text-sm font-bold font-mono text-white text-center focus:outline-none focus:border-[#f05a28] shadow-inner"
+                className="w-full bg-[#0b141a] border border-white/10 rounded-xl p-2.5 text-sm font-bold font-mono text-white text-center focus:outline-none focus:border-[#00a884] shadow-inner"
               />
             </div>
 
@@ -384,7 +326,7 @@ export function DelaySettingsSection({
                 onChange={(e) =>
                   updateDelayFields({ maxDelaySeconds: parseInt(e.target.value, 10) || minSec })
                 }
-                className="w-full bg-[#081419] border border-white/10 rounded-xl p-2.5 text-sm font-bold font-mono text-white text-center focus:outline-none focus:border-[#f05a28] shadow-inner"
+                className="w-full bg-[#0b141a] border border-white/10 rounded-xl p-2.5 text-sm font-bold font-mono text-white text-center focus:outline-none focus:border-[#00a884] shadow-inner"
               />
             </div>
           </div>
@@ -395,7 +337,7 @@ export function DelaySettingsSection({
               <Coffee className="w-4 h-4 text-[#06b6d4]" />
               <span>Batch Cool-down Pause (Anti-Ban Rest):</span>
             </label>
-            <div className="flex items-center gap-2 flex-wrap text-xs text-slate-300 bg-[#081419] p-3 rounded-xl border border-white/10">
+            <div className="flex items-center gap-2 flex-wrap text-xs text-slate-300 bg-[#0b141a] p-3 rounded-xl border border-white/10">
               <span>Pause</span>
               <input
                 type="number"
@@ -407,7 +349,7 @@ export function DelaySettingsSection({
                     batchPauseMinutes: Math.max(0, parseInt(e.target.value, 10) || 0),
                   })
                 }
-                className="w-16 bg-[#0d2530] border border-white/15 rounded-lg px-2 py-1 text-center font-mono font-bold text-white focus:outline-none focus:border-[#06b6d4]"
+                className="w-16 bg-[#111b21] border border-white/15 rounded-lg px-2 py-1 text-center font-mono font-bold text-white focus:outline-none focus:border-[#06b6d4]"
               />
               <span>min every</span>
               <input
@@ -420,7 +362,7 @@ export function DelaySettingsSection({
                     batchPauseEvery: Math.max(0, parseInt(e.target.value, 10) || 0),
                   })
                 }
-                className="w-16 bg-[#0d2530] border border-white/15 rounded-lg px-2 py-1 text-center font-mono font-bold text-white focus:outline-none focus:border-[#06b6d4]"
+                className="w-16 bg-[#111b21] border border-white/15 rounded-lg px-2 py-1 text-center font-mono font-bold text-white focus:outline-none focus:border-[#06b6d4]"
               />
               <span>messages</span>
               <span className="text-[10px] text-white/40 ml-auto font-mono">
@@ -439,7 +381,7 @@ export function DelaySettingsSection({
         </div>
 
         {/* Right: Automation Queue Summary & Duration Calculation */}
-        <div className="space-y-3 bg-[#081419] p-4 rounded-xl border border-white/10 flex flex-col justify-between">
+        <div className="space-y-3 bg-[#0b141a] p-4 rounded-xl border border-white/10 flex flex-col justify-between">
           <div className="space-y-2">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <span className="text-xs font-semibold text-white flex items-center gap-1.5">
@@ -466,12 +408,14 @@ export function DelaySettingsSection({
 
               <div className="flex items-center justify-between py-1 border-b border-white/5">
                 <span className="text-white/50">Default Country Code:</span>
-                <span className="font-mono text-cyan-300 font-bold">+{defaultCountryCode || '20'}</span>
+                <span className="font-mono text-cyan-300 font-bold">
+                  {formatCountryCodeLabel(defaultCountryCode || AUTO_COUNTRY_CODE)}
+                </span>
               </div>
 
               <div className="flex items-center justify-between py-1 border-b border-white/5">
                 <span className="text-white/50">Randomized Delay Range:</span>
-                <span className="font-mono text-[#ff8c5a] font-bold">
+                <span className="font-mono text-[#25D366] font-bold">
                   {minSec}s – {maxSec}s
                 </span>
               </div>

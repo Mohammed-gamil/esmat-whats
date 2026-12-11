@@ -20,6 +20,8 @@ import {
 import { OpenWaSessionDto } from '@/types/openwa-session';
 import { formatWhatsAppPhone } from '@/lib/phone-formatter';
 import { parseCsv } from '@/lib/csv-parser';
+import { CountryCodeSelector } from './CountryCodeSelector';
+import { AUTO_COUNTRY_CODE } from '@/lib/country-codes';
 
 interface GroupItem {
   id: string;
@@ -58,7 +60,7 @@ export function GroupNumbersExtractor({ onImportToAutomation }: GroupNumbersExtr
   const [filterRole, setFilterRole] = useState<'all' | 'admin' | 'member'>('all');
   const [copied, setCopied] = useState<boolean>(false);
   const [imported, setImported] = useState<boolean>(false);
-  const [defaultCountryCode, setDefaultCountryCode] = useState<string>('20');
+  const [defaultCountryCode, setDefaultCountryCode] = useState<string>(AUTO_COUNTRY_CODE);
 
   // 1. Fetch available connected WhatsApp sessions
   const fetchSessions = async () => {
@@ -187,8 +189,14 @@ export function GroupNumbersExtractor({ onImportToAutomation }: GroupNumbersExtr
     }
   };
 
+  // Dynamically adapt formatted phone whenever defaultCountryCode changes
+  const adaptedParticipants = participants.map((p) => ({
+    ...p,
+    formattedPhone: formatWhatsAppPhone(p.phone, defaultCountryCode) || p.phone,
+  }));
+
   // Filtered Participants
-  const filteredParticipants = participants.filter((p) => {
+  const filteredParticipants = adaptedParticipants.filter((p) => {
     const q = searchQuery.toLowerCase().trim();
     const matchesQuery = !q || p.phone.includes(q) || p.formattedPhone.includes(q) || p.id.toLowerCase().includes(q);
     let matchesRole = true;
@@ -262,8 +270,10 @@ export function GroupNumbersExtractor({ onImportToAutomation }: GroupNumbersExtr
           <div>
             <h2 className="text-lg font-bold text-white flex items-center gap-2">
               <span>WhatsApp Group Numbers Extractor</span>
-              <span className="px-2.5 py-0.5 rounded-full bg-[#f05a28]/15 text-[#ff8c5a] text-xs border border-[#f05a28]/30 font-mono font-semibold">
-                Auto +20 Prefix Active
+              <span className="px-2.5 py-0.5 rounded-full bg-[#00a884]/15 text-[#25D366] text-xs border border-[#00a884]/30 font-mono font-semibold">
+                {defaultCountryCode === AUTO_COUNTRY_CODE || !defaultCountryCode
+                  ? 'Auto World Prefix'
+                  : `Auto +${defaultCountryCode} Prefix`}
               </span>
             </h2>
             <p className="text-xs text-white/50">
@@ -274,7 +284,7 @@ export function GroupNumbersExtractor({ onImportToAutomation }: GroupNumbersExtr
 
         {/* Session Selector & Refetch */}
         <div className="flex items-center gap-3 flex-wrap">
-          <div className="flex items-center gap-2 bg-[#081419] border border-white/10 px-3 py-1.5 rounded-xl">
+          <div className="flex items-center gap-2 bg-[#0b141a] border border-white/10 px-3 py-1.5 rounded-xl">
             <span className="text-xs text-white/50 font-mono">Session:</span>
             <select
               value={selectedSessionId}
@@ -283,7 +293,7 @@ export function GroupNumbersExtractor({ onImportToAutomation }: GroupNumbersExtr
               className="bg-transparent text-white text-xs font-mono font-bold focus:outline-none"
             >
               {sessions.map((s) => (
-                <option key={s.id} value={s.id} className="bg-[#081419] text-white">
+                <option key={s.id} value={s.id} className="bg-[#0b141a] text-white">
                   {s.name} ({s.status})
                 </option>
               ))}
@@ -293,7 +303,7 @@ export function GroupNumbersExtractor({ onImportToAutomation }: GroupNumbersExtr
           <button
             onClick={() => selectedSessionId && fetchGroups(selectedSessionId)}
             disabled={loadingGroups || loadingSessions}
-            className="px-3 py-2 text-xs font-semibold rounded-xl bg-[#081419] hover:bg-white/10 text-white/70 hover:text-white border border-white/10 transition-colors flex items-center gap-1.5"
+            className="px-3 py-2 text-xs font-semibold rounded-xl bg-[#0b141a] hover:bg-white/10 text-white/70 hover:text-white border border-white/10 transition-colors flex items-center gap-1.5"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingGroups ? 'animate-spin' : ''}`} />
             <span>Reload Groups</span>
@@ -316,17 +326,17 @@ export function GroupNumbersExtractor({ onImportToAutomation }: GroupNumbersExtr
           <div>
             <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-3">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <Layers className="w-4 h-4 text-[#ff8c5a]" />
+                <Layers className="w-4 h-4 text-[#25D366]" />
                 <span>Your WhatsApp Groups</span>
               </h3>
-              <span className="text-xs font-mono text-[#ff8c5a] font-bold">
+              <span className="text-xs font-mono text-[#25D366] font-bold">
                 {groups.length} Group(s)
               </span>
             </div>
 
             {loadingGroups ? (
               <div className="p-8 text-center space-y-2">
-                <RefreshCw className="w-6 h-6 animate-spin text-[#ff8c5a] mx-auto" />
+                <RefreshCw className="w-6 h-6 animate-spin text-[#25D366] mx-auto" />
                 <span className="text-xs text-white/50 font-mono">Fetching WhatsApp groups...</span>
               </div>
             ) : groups.length === 0 ? (
@@ -343,8 +353,8 @@ export function GroupNumbersExtractor({ onImportToAutomation }: GroupNumbersExtr
                       onClick={() => handleGroupSelect(grp.id)}
                       className={`w-full text-left p-3 rounded-xl border transition-all flex items-center justify-between gap-2 ${
                         isSelected
-                          ? 'bg-[#081419] border-[#ff8c5a] text-white shadow-lg'
-                          : 'bg-[#081419]/40 border-white/5 hover:border-white/20 text-white/70 hover:text-white'
+                          ? 'bg-[#0b141a] border-[#25D366] text-white shadow-lg'
+                          : 'bg-[#0b141a]/40 border-white/5 hover:border-white/20 text-white/70 hover:text-white'
                       }`}
                     >
                       <div className="min-w-0 flex-1">
@@ -366,19 +376,14 @@ export function GroupNumbersExtractor({ onImportToAutomation }: GroupNumbersExtr
           </div>
 
           {/* Country Code Prefix Setting */}
-          <div className="p-3 rounded-xl bg-[#081419] border border-white/10 space-y-1.5 text-xs">
-            <span className="text-[11px] text-white/50 block font-mono">Auto Country Code Prefix:</span>
-            <div className="flex items-center gap-2">
-              <span className="text-white/60 font-mono font-bold">+</span>
-              <input
-                type="text"
-                value={defaultCountryCode}
-                onChange={(e) => setDefaultCountryCode(e.target.value.replace(/[^\d]/g, ''))}
-                placeholder="20"
-                className="w-16 bg-[#0d2530] border border-white/10 rounded-lg p-1.5 text-xs text-white font-mono font-bold text-center focus:outline-none focus:border-[#f05a28]"
-              />
-              <span className="text-[10px] text-white/40">(Default 20 Egypt)</span>
-            </div>
+          <div className="p-3 rounded-xl bg-[#0b141a] border border-white/10 space-y-1.5 text-xs">
+            <CountryCodeSelector
+              value={defaultCountryCode}
+              onChange={setDefaultCountryCode}
+              compact
+              label="Country Code"
+              helperText="Auto-detects world keys or applies selected prefix."
+            />
           </div>
         </div>
 
@@ -401,7 +406,7 @@ export function GroupNumbersExtractor({ onImportToAutomation }: GroupNumbersExtr
               <button
                 onClick={handleCopyNumbers}
                 disabled={filteredParticipants.length === 0}
-                className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#081419] hover:bg-white/10 text-white/80 border border-white/10 disabled:opacity-40 transition-all flex items-center gap-1.5"
+                className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#0b141a] hover:bg-white/10 text-white/80 border border-white/10 disabled:opacity-40 transition-all flex items-center gap-1.5"
               >
                 {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copied ? 'Copied!' : 'Copy Numbers'}</span>
@@ -410,7 +415,7 @@ export function GroupNumbersExtractor({ onImportToAutomation }: GroupNumbersExtr
               <button
                 onClick={handleExportCsv}
                 disabled={filteredParticipants.length === 0}
-                className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#081419] hover:bg-white/10 text-white/80 border border-white/10 disabled:opacity-40 transition-all flex items-center gap-1.5"
+                className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#0b141a] hover:bg-white/10 text-white/80 border border-white/10 disabled:opacity-40 transition-all flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5 text-cyan-400" />
                 <span>Export CSV</span>
@@ -428,7 +433,7 @@ export function GroupNumbersExtractor({ onImportToAutomation }: GroupNumbersExtr
           </div>
 
           {/* Filter & Search Bar */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#081419] p-3 rounded-xl border border-white/10">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0b141a] p-3 rounded-xl border border-white/10">
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-white/40 absolute left-3 top-2.5" />
               <input
@@ -436,7 +441,7 @@ export function GroupNumbersExtractor({ onImportToAutomation }: GroupNumbersExtr
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search phone number or JID..."
-                className="w-full bg-[#0d2530] border border-white/10 rounded-lg pl-9 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#f05a28]"
+                className="w-full bg-[#111b21] border border-white/10 rounded-lg pl-9 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#00a884]"
               />
             </div>
 
@@ -445,7 +450,7 @@ export function GroupNumbersExtractor({ onImportToAutomation }: GroupNumbersExtr
               <select
                 value={filterRole}
                 onChange={(e) => setFilterRole(e.target.value as any)}
-                className="bg-[#0d2530] border border-white/10 text-white text-xs rounded-lg px-3 py-1.5 font-mono focus:outline-none focus:border-[#f05a28]"
+                className="bg-[#111b21] border border-white/10 text-white text-xs rounded-lg px-3 py-1.5 font-mono focus:outline-none focus:border-[#00a884]"
               >
                 <option value="all">All Roles ({participants.length})</option>
                 <option value="admin">Admins Only ({adminCount})</option>
@@ -455,10 +460,10 @@ export function GroupNumbersExtractor({ onImportToAutomation }: GroupNumbersExtr
           </div>
 
           {/* Table Container */}
-          <div className="bg-[#081419] rounded-xl border border-white/10 overflow-hidden">
+          <div className="bg-[#0b141a] rounded-xl border border-white/10 overflow-hidden">
             {loadingParticipants ? (
               <div className="p-12 text-center space-y-2">
-                <RefreshCw className="w-7 h-7 animate-spin text-[#ff8c5a] mx-auto" />
+                <RefreshCw className="w-7 h-7 animate-spin text-[#25D366] mx-auto" />
                 <span className="text-xs text-white/50 font-mono">Extracting group phone numbers...</span>
               </div>
             ) : filteredParticipants.length === 0 ? (
@@ -468,10 +473,12 @@ export function GroupNumbersExtractor({ onImportToAutomation }: GroupNumbersExtr
             ) : (
               <div className="max-h-[420px] overflow-y-auto">
                 <table className="w-full text-left text-xs font-mono border-collapse">
-                  <thead className="bg-[#0d2530] text-white/50 uppercase text-[10px] sticky top-0 border-b border-white/10">
+                  <thead className="bg-[#111b21] text-white/50 uppercase text-[10px] sticky top-0 border-b border-white/10">
                     <tr>
                       <th className="p-3">#</th>
-                      <th className="p-3">Formatted Phone (+20)</th>
+                      <th className="p-3">
+                        Formatted Phone ({defaultCountryCode === AUTO_COUNTRY_CODE || !defaultCountryCode ? 'Auto' : `+${defaultCountryCode}`})
+                      </th>
                       <th className="p-3">Raw Digits</th>
                       <th className="p-3">Role Status</th>
                     </tr>

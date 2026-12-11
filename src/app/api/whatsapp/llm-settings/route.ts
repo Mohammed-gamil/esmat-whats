@@ -206,14 +206,19 @@ export async function POST(req: NextRequest) {
       if (data[f] !== undefined) sysUpdate[f] = data[f];
     }
     if (data.defaultCountryCode !== undefined) {
-      const normalizedCountryCode = data.defaultCountryCode.replace(/[^\d]/g, '');
-      if (!normalizedCountryCode || normalizedCountryCode.length > 4) {
-        return NextResponse.json(
-          { success: false, error: 'Default country code must be 1–4 digits (e.g. 20, 966, 1)' },
-          { status: 400 }
-        );
+      const trimmedCode = data.defaultCountryCode.trim().toLowerCase();
+      if (trimmedCode === 'auto') {
+        sysUpdate.defaultCountryCode = 'auto';
+      } else {
+        const normalizedCountryCode = trimmedCode.replace(/[^\d]/g, '');
+        if (!normalizedCountryCode || normalizedCountryCode.length > 4) {
+          return NextResponse.json(
+            { success: false, error: 'Default country code must be "auto" or 1–4 digits (e.g. 20, 966, 1)' },
+            { status: 400 }
+          );
+        }
+        sysUpdate.defaultCountryCode = normalizedCountryCode;
       }
-      sysUpdate.defaultCountryCode = normalizedCountryCode;
     }
     if (data.faqRules !== undefined) {
       sysUpdate.faqRulesJson = JSON.stringify(data.faqRules);

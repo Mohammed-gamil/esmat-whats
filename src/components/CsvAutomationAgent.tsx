@@ -26,6 +26,11 @@ import { MessageBuilderSection } from './MessageBuilderSection';
 import { DelaySettingsSection } from './DelaySettingsSection';
 import { AutomationMonitorSection } from './AutomationMonitorSection';
 import { parseCsv, SAMPLE_CSV_DATASETS } from '@/lib/csv-parser';
+import {
+  AUTO_COUNTRY_CODE,
+  detectListCountryCodes,
+  ListCountryDetectionResult,
+} from '@/lib/country-codes';
 
 const DEFAULT_B2B_CSV =
   SAMPLE_CSV_DATASETS.find((s) => s.id === 'b2b_outreach')?.csv ||
@@ -102,6 +107,7 @@ export function CsvAutomationAgent() {
   const [sessionsLoading, setSessionsLoading] = useState<boolean>(false);
   const [selectedSessionId, setSelectedSessionId] = useState<string>('');
   const [defaultCountryCode, setDefaultCountryCode] = useState<string>('20');
+  const [countryDetection, setCountryDetection] = useState<ListCountryDetectionResult | null>(null);
   const [scheduledAt, setScheduledAt] = useState<string>('');
   const [isMounted, setIsMounted] = useState(false);
 
@@ -247,21 +253,40 @@ export function CsvAutomationAgent() {
     });
   };
 
+  const applyCountryAutoDetection = useCallback((parsed: CsvParseResult | null) => {
+    if (!parsed || !parsed.rows || parsed.rows.length === 0) {
+      setCountryDetection(null);
+      return;
+    }
+    const col = parsed.recipientColumn || 'phone';
+    const phones = parsed.rows.map((r) => String(r[col] || '').trim());
+    const detection = detectListCountryCodes(phones);
+    setCountryDetection(detection);
+    if (detection.isMixed) {
+      setDefaultCountryCode(AUTO_COUNTRY_CODE);
+    } else if (detection.suggestedCode) {
+      setDefaultCountryCode(detection.suggestedCode);
+    }
+  }, []);
+
   const handleCsvParsed = (next: CsvParseResult) => {
     setParseResult(next);
     setVerifySummary(null);
     setVerifyResults([]);
     setVerifyError(null);
+    applyCountryAutoDetection(next);
   };
 
   const handleSelectRecipientColumn = (column: string) => {
     if (parseResult) {
-      setParseResult({
+      const updated = {
         ...parseResult,
         recipientColumn: column,
-      });
+      };
+      setParseResult(updated);
       setVerifySummary(null);
       setVerifyResults([]);
+      applyCountryAutoDetection(updated);
     }
   };
 
@@ -355,48 +380,101 @@ export function CsvAutomationAgent() {
   const detectedHeadersCount = parseResult?.headers.length || 0;
   const badRowsCount = verifyResults.filter((r) => r.exists === false || r.isDnc).length;
 
+  const connectedSessionsCount = sessions.filter((s) => {
+    const st = (s.status || '').toLowerCase();
+    return st === 'ready' || st === 'working' || st === 'connected' || st === 'authenticated';
+  }).length;
+
+  const scrollToStep = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-12">
-      {/* Top Banner Stats Metric Cards using COLOR_SYSTEM.md tokens */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        {/* Card 1: Recipients (Emerald Status Accent #10b981) */}
+    <div className="space-y-5 max-w-7xl mx-auto pb-12">
+      {/* Quick-Jump Workflow Stepper */}
+      <nav
+        aria-label="Campaign setup steps"
+        className="glass-panel rounded-xl px-3 py-2 flex items-center gap-1.5 overflow-x-auto"
+      >
+        {[
+          { id: 'step-csv-upload', num: '1', label: 'Contacts' },
+          { id: 'step-saved-templates', num: '2', label: 'Templates' },
+          { id: 'step-message-builder', num: '3', label: 'Message' },
+          { id: 'step-delay-control', num: '4', label: 'Pacing & Session' },
+          { id: 'step-automation-monitor', num: '5', label: 'Launch' },
+        ].map((step, idx, arr) => (
+          <React.Fragment key={step.id}>
+            <button
+              type="button"
+              onClick={() => scrollToStep(step.id)}
+              className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#e9edef] hover:bg-[#202c33] transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <span className="w-5 h-5 rounded-full bg-[#00a884]/20 border border-[#00a884]/40 text-[#25D366] text-[11px] font-bold flex items-center justify-center">
+                {step.num}
+              </span>
+              <span>{step.label}</span>
+            </button>
+            {idx < arr.length - 1 && (
+              <span className="text-[#8696a0]/40 text-xs select-none" aria-hidden="true">
+                /
+              </span>
+            )}
+          </React.Fragment>
+        ))}
+        <div className="ml-auto flex items-center gap-1.5 pl-2 shrink-0 text-[11px]">
+          <span
+            className={`w-2 h-2 rounded-full ${
+              connectedSessionsCount > 0 ? 'bg-[#25D366]' : 'bg-amber-400'
+            }`}
+          />
+          <span className="text-[#8696a0] font-mono">
+            {connectedSessionsCount > 0
+              ? `${connectedSessionsCount} session ready`
+              : 'No active session'}
+          </span>
+        </div>
+      </nav>
+
+      {/* Top Banner Stats Metric Cards using WhatsApp tokens */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+        {/* Card 1: Recipients */}
         <div className="p-4 rounded-2xl glass-panel flex items-center justify-between">
           <div>
-            <span className="text-[11px] text-white/50 font-mono uppercase tracking-wider block">
-              Recipients Detected
+            <span className="text-[11px] text-[#8696a0] font-mono uppercase tracking-wider block">
+              Recipients
             </span>
-            <span className="text-xl font-bold font-mono text-white mt-0.5 block">
+            <span className="text-xl font-bold font-mono text-[#e9edef] mt-0.5 block">
               {activeRecipientsCount}
             </span>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-[#10b981]/15 border border-[#10b981]/30 flex items-center justify-center text-[#10b981]">
+          <div className="w-10 h-10 rounded-xl bg-[#00a884]/15 border border-[#00a884]/35 flex items-center justify-center text-[#25D366]">
             <Users className="w-5 h-5" />
           </div>
         </div>
 
-        {/* Card 2: Mapped Variables (Brand Orange #f05a28) */}
+        {/* Card 2: Mapped Variables */}
         <div className="p-4 rounded-2xl glass-panel flex items-center justify-between">
           <div>
-            <span className="text-[11px] text-white/50 font-mono uppercase tracking-wider block">
-              Dynamic Variables
+            <span className="text-[11px] text-[#8696a0] font-mono uppercase tracking-wider block">
+              Variables
             </span>
-            <span className="text-xl font-bold font-mono text-[#ff8c5a] mt-0.5 block">
+            <span className="text-xl font-bold font-mono text-[#25D366] mt-0.5 block">
               {detectedHeadersCount} Tags
             </span>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-[#f05a28]/15 border border-[#f05a28]/30 flex items-center justify-center text-[#ff8c5a]">
+          <div className="w-10 h-10 rounded-xl bg-[#00a884]/15 border border-[#00a884]/35 flex items-center justify-center text-[#25D366]">
             <Code2 className="w-5 h-5" />
           </div>
         </div>
 
-        {/* Card 3: Variations (Cyan Accent #06b6d4) */}
+        {/* Card 3: Variations */}
         <div className="p-4 rounded-2xl glass-panel flex items-center justify-between">
           <div>
-            <span className="text-[11px] text-white/50 font-mono uppercase tracking-wider block">
-              Message Variations
+            <span className="text-[11px] text-[#8696a0] font-mono uppercase tracking-wider block">
+              Variations
             </span>
             <span className="text-xl font-bold font-mono text-[#06b6d4] mt-0.5 block">
-              {variations.length} Variation(s)
+              {variations.length} Variant(s)
             </span>
           </div>
           <div className="w-10 h-10 rounded-xl bg-[#06b6d4]/15 border border-[#06b6d4]/30 flex items-center justify-center text-[#06b6d4]">
@@ -404,30 +482,56 @@ export function CsvAutomationAgent() {
           </div>
         </div>
 
-        {/* Card 4: Delay Setting (Brand Accent — cleanly rounded) */}
+        {/* Card 4: Delay Setting */}
         <div className="p-4 rounded-2xl glass-panel flex items-center justify-between">
           <div>
-            <span className="text-[11px] text-white/50 font-mono uppercase tracking-wider block">
+            <span className="text-[11px] text-[#8696a0] font-mono uppercase tracking-wider block">
               Pacing Delay
             </span>
-            <span className="text-xl font-bold font-mono text-white mt-0.5 block">
+            <span className="text-xl font-bold font-mono text-[#e9edef] mt-0.5 block">
               {formatCompactDelay(delaySettings)}
             </span>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-[#f05a28]/15 border border-[#f05a28]/30 flex items-center justify-center text-[#ff8c5a]">
+          <div className="w-10 h-10 rounded-xl bg-[#00a884]/15 border border-[#00a884]/35 flex items-center justify-center text-[#25D366]">
             <Clock className="w-5 h-5" />
           </div>
         </div>
       </div>
 
       {/* Step 1: CSV File Upload & Dynamic Variables */}
-      <section id="step-csv-upload">
+      <section id="step-csv-upload" className="space-y-3">
         <CsvUploader
           parseResult={parseResult}
           onCsvParsed={handleCsvParsed}
           onVariableClick={handleVariableClick}
           onSelectRecipientColumn={handleSelectRecipientColumn}
         />
+
+        {countryDetection && (countryDetection.isMixed || countryDetection.scientificNotationCount > 0) && (
+          <div className="space-y-2">
+            {countryDetection.isMixed && (
+              <div className="p-3 rounded-xl bg-[#06b6d4]/10 border border-[#06b6d4]/30 text-cyan-200 text-xs flex items-center gap-2">
+                <span className="font-bold">🌍 Multi-Country List Detected:</span>
+                <span className="font-mono">
+                  {countryDetection.detectedCodes.map((c) => `+${c}`).join(', ')}
+                </span>
+                <span className="text-white/70">
+                  — Country Code automatically switched to <strong>Auto-Detect (All World Keys)</strong>.
+                </span>
+              </div>
+            )}
+            {countryDetection.scientificNotationCount > 0 && (
+              <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-200 text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>
+                  Found <strong>{countryDetection.scientificNotationCount}</strong> phone number(s) in Excel scientific notation (e.g.{' '}
+                  <code className="font-mono">9.66598E+11</code>). Those digits were truncated by Excel when saved as CSV — upload the original{' '}
+                  <code className="font-mono">.xlsx</code> file or format the column as Text before exporting.
+                </span>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Step 2: Saved Templates & Compatibility Matching */}
@@ -522,23 +626,23 @@ export function CsvAutomationAgent() {
 
         {verifySummary && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-            <div className="p-3 rounded-xl bg-[#081419] border border-[#10b981]/30 flex items-center justify-between text-xs font-mono">
-              <span className="text-white/60">Valid on WhatsApp</span>
-              <span className="text-[#10b981] font-bold">{verifySummary.validCount}</span>
+            <div className="p-3 rounded-xl bg-[#0b141a] border border-[#00a884]/35 flex items-center justify-between text-xs font-mono">
+              <span className="text-[#8696a0]">Valid on WhatsApp</span>
+              <span className="text-[#25D366] font-bold">{verifySummary.validCount}</span>
             </div>
-            <div className="p-3 rounded-xl bg-[#081419] border border-rose-500/30 flex items-center justify-between text-xs font-mono">
-              <span className="text-white/60">Not Registered</span>
+            <div className="p-3 rounded-xl bg-[#0b141a] border border-rose-500/30 flex items-center justify-between text-xs font-mono">
+              <span className="text-[#8696a0]">Not Registered</span>
               <span className="text-rose-400 font-bold">{verifySummary.invalidCount}</span>
             </div>
-            <div className="p-3 rounded-xl bg-[#081419] border border-amber-500/30 flex items-center justify-between text-xs font-mono">
-              <span className="text-white/60 flex items-center gap-1">
+            <div className="p-3 rounded-xl bg-[#0b141a] border border-amber-500/30 flex items-center justify-between text-xs font-mono">
+              <span className="text-[#8696a0] flex items-center gap-1">
                 <Ban className="w-3 h-3 text-amber-400" /> DNC Blocked
               </span>
               <span className="text-amber-300 font-bold">{verifySummary.dncCount}</span>
             </div>
-            <div className="p-3 rounded-xl bg-[#081419] border border-white/10 flex items-center justify-between text-xs font-mono">
-              <span className="text-white/60">Unverified / Error</span>
-              <span className="text-white/80 font-bold">{verifySummary.unknownCount}</span>
+            <div className="p-3 rounded-xl bg-[#0b141a] border border-white/10 flex items-center justify-between text-xs font-mono">
+              <span className="text-[#8696a0]">Unverified / Error</span>
+              <span className="text-[#e9edef] font-bold">{verifySummary.unknownCount}</span>
             </div>
           </div>
         )}
@@ -553,6 +657,7 @@ export function CsvAutomationAgent() {
           selectedSessionId={selectedSessionId}
           defaultCountryCode={defaultCountryCode}
           scheduledAt={scheduledAt}
+          campaignName={parseResult?.filename}
         />
       </section>
     </div>

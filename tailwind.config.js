@@ -8,24 +8,26 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        background: "#0a191e",
-        foreground: "#ffffff",
+        background: "#0b141a",
+        foreground: "#e9edef",
         brand: {
-          DEFAULT: "#f05a28",
-          light: "#ff8c5a",
-          dark: "#e04d1e",
+          DEFAULT: "#00a884",
+          bright: "#25D366",
+          light: "#25D366",
+          dark: "#008069",
         },
         surface: {
-          DEFAULT: "#0a191e",
-          card: "#0d2530",
-          deep: "#081419",
-          footer: "#060f13",
+          DEFAULT: "#0b141a",
+          card: "#111b21",
+          elevated: "#202c33",
+          deep: "#0b141a",
+          footer: "#091014",
         },
         ink: {
-          DEFAULT: "#ffffff",
-          dim: "rgba(255, 255, 255, 0.50)",
+          DEFAULT: "#e9edef",
+          dim: "#8696a0",
         },
-        rim: "rgba(255, 255, 255, 0.08)",
+        rim: "rgba(134, 150, 160, 0.18)",
       },
     },
   },

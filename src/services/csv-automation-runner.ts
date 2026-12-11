@@ -4,6 +4,7 @@ import {
   DelaySettings,
   ExecutionLog,
   RecipientQueueItem,
+  SavedCampaignSummary,
 } from '@/types/automation';
 import { formatWhatsAppPhone } from '@/lib/phone-formatter';
 import { WhatsAppService } from './whatsapp-service';
@@ -18,6 +19,8 @@ import {
 import { hasSpintax, resolveSpintax } from '@/lib/template-engine';
 
 const CAMPAIGN_JOB_ID = 'default';
+const SAVED_CAMPAIGN_PREFIX = 'saved_';
+const MAX_SAVED_CAMPAIGNS = 20;
 const CONNECTED_STATUSES = new Set(['ready', 'working', 'connected', 'authenticated']);
 
 function isSessionConnected(session: any): boolean {
@@ -36,7 +39,12 @@ interface PersistedCampaignPayload extends AutomationExecutionState {
 export interface StartRunnerOptions {
   sessionId?: string;
   scheduledAt?: string;
+  campaignName?: string;
 }
+
+const globalForRunner = globalThis as unknown as {
+  __csvAutomationRunner?: CsvAutomationRunner | null;
+};
 
 export class CsvAutomationRunner {
   private static instance: CsvAutomationRunner | null = null;
@@ -67,6 +75,7 @@ export class CsvAutomationRunner {
   private simulateTyping: boolean = true;
   private sessionId?: string;
   private scheduledAt?: string;
+  private campaignName?: string;
 
   private runId: number = 0;
   private isPaused: boolean = false;
@@ -80,18 +89,21 @@ export class CsvAutomationRunner {
 
   public static getInstance(): CsvAutomationRunner {
     if (!CsvAutomationRunner.instance) {
-      CsvAutomationRunner.instance = new CsvAutomationRunner();
+      CsvAutomationRunner.instance = globalForRunner.__csvAutomationRunner || new CsvAutomationRunner();
+      globalForRunner.__csvAutomationRunner = CsvAutomationRunner.instance;
     }
     return CsvAutomationRunner.instance;
   }
 
   public static resetInstanceForTesting(): void {
-    if (CsvAutomationRunner.instance) {
-      CsvAutomationRunner.instance.runId += 1;
-      CsvAutomationRunner.instance.isStopped = true;
-      CsvAutomationRunner.instance.cancelActiveSleeps();
+    const inst = CsvAutomationRunner.instance || globalForRunner.__csvAutomationRunner;
+    if (inst) {
+      inst.runId += 1;
+      inst.isStopped = true;
+      inst.cancelActiveSleeps();
     }
     CsvAutomationRunner.instance = null;
+    globalForRunner.__csvAutomationRunner = null;
   }
 
   private cancelActiveSleeps(): void {
@@ -161,6 +173,7 @@ export class CsvAutomationRunner {
             remainingSecondsForNext: saved.remainingSecondsForNext || 0,
             queue: saved.queue,
             logs: Array.isArray(saved.logs) ? saved.logs : [],
+            campaignName: saved.campaignName,
             sessionId: saved.sessionId || job.sessionId || undefined,
             scheduledAt:
               saved.scheduledAt ||
@@ -180,6 +193,7 @@ export class CsvAutomationRunner {
           }
           this.sessionId = this.state.sessionId;
           this.scheduledAt = this.state.scheduledAt;
+          this.campaignName = this.state.campaignName;
 
           // Seed recent hourly send timestamps from persisted queue
           const oneHourAgo = Date.now() - 3600_000;
@@ -202,10 +216,11 @@ export class CsvAutomationRunner {
     }
   }
 
-  private async persistState(): Promise<void> {
+  private async persistState(targetId: string = CAMPAIGN_JOB_ID): Promise<void> {
     try {
       const toSave: PersistedCampaignPayload = {
         ...this.state,
+        campaignName: this.campaignName,
         sessionId: this.sessionId,
         scheduledAt: this.scheduledAt,
         delaySettings: this.delaySettings,
@@ -219,7 +234,7 @@ export class CsvAutomationRunner {
           : null;
 
       await prisma.campaignJob.upsert({
-        where: { id: CAMPAIGN_JOB_ID },
+        where: { id: targetId },
         update: {
           status: this.state.status,
           sessionId: this.sessionId || null,
@@ -227,7 +242,7 @@ export class CsvAutomationRunner {
           stateJson: serialized,
         },
         create: {
-          id: CAMPAIGN_JOB_ID,
+          id: targetId,
           status: this.state.status,
           sessionId: this.sessionId || null,
           scheduledAt: parsedSchedule,
@@ -236,6 +251,227 @@ export class CsvAutomationRunner {
       });
     } catch (e) {
       console.warn('[CsvAutomationRunner] failed to persist state to SQLite CampaignJob:', e);
+    }
+  }
+
+  private buildSavedSummary(
+    id: string,
+    payload: PersistedCampaignPayload,
+    updatedAt: Date
+  ): SavedCampaignSummary {
+    const queue = Array.isArray(payload.queue) ? payload.queue : [];
+    const sentCount = queue.filter((q) => q.status === 'sent').length;
+    const failedCount = queue.filter((q) => q.status === 'failed').length;
+    const skippedDncCount = queue.filter(
+      (q) => q.status === 'skipped_dnc' || q.status === 'skipped'
+    ).length;
+    const queuedCount = queue.filter(
+      (q) => q.status === 'queued' || q.status === 'sending'
+    ).length;
+
+    return {
+      id,
+      name:
+        payload.campaignName ||
+        `Campaign (${queue.length} recipient${queue.length === 1 ? '' : 's'})`,
+      status: payload.status || 'paused',
+      totalRecipients: queue.length,
+      sentCount,
+      failedCount,
+      skippedDncCount,
+      queuedCount,
+      sessionId: payload.sessionId,
+      defaultCountryCode: payload.defaultCountryCode,
+      updatedAt: updatedAt.toISOString(),
+      startedAt: payload.startedAt,
+    };
+  }
+
+  /**
+   * Saves a snapshot of the current campaign's progress so the user can switch to another Excel/CSV
+   * and resume this one later without losing sent/failed/queued state.
+   */
+  public async saveCurrentCampaign(name?: string): Promise<SavedCampaignSummary | null> {
+    await this.loadState();
+    if (!this.state.queue || this.state.queue.length === 0) {
+      return null;
+    }
+
+    const wasActive = this.state.status === 'running' || this.state.status === 'scheduled';
+    if (wasActive) {
+      this.runId += 1;
+      this.isPaused = true;
+      this.cancelActiveSleeps();
+    }
+
+    const snapshotQueue = this.state.queue.map((item) =>
+      item.status === 'sending' ? { ...item, status: 'queued' as const } : item
+    );
+    const snapshotStatus: AutomationExecutionState['status'] =
+      wasActive ? 'paused' : this.state.status === 'idle' ? 'paused' : this.state.status;
+
+    const resolvedName =
+      (name && name.trim()) ||
+      this.campaignName ||
+      `Campaign ${new Date().toLocaleDateString()} (${snapshotQueue.length})`;
+
+    const snapshotState: PersistedCampaignPayload = {
+      ...this.state,
+      status: snapshotStatus,
+      remainingSecondsForNext: 0,
+      queue: snapshotQueue,
+      campaignName: resolvedName,
+      sessionId: this.sessionId,
+      scheduledAt: this.scheduledAt,
+      delaySettings: this.delaySettings,
+      defaultCountryCode: this.defaultCountryCode,
+      simulateTyping: this.simulateTyping,
+    };
+
+    const savedId = `${SAVED_CAMPAIGN_PREFIX}${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+    try {
+      await prisma.campaignJob.upsert({
+        where: { id: savedId },
+        update: {
+          status: snapshotStatus,
+          sessionId: this.sessionId || null,
+          scheduledAt: null,
+          stateJson: JSON.stringify(snapshotState),
+        },
+        create: {
+          id: savedId,
+          status: snapshotStatus,
+          sessionId: this.sessionId || null,
+          scheduledAt: null,
+          stateJson: JSON.stringify(snapshotState),
+        },
+      });
+
+      // Prune oldest saved campaigns beyond MAX_SAVED_CAMPAIGNS
+      if (typeof prisma.campaignJob?.findMany === 'function') {
+        const allSaved = await prisma.campaignJob.findMany({
+          where: { id: { startsWith: SAVED_CAMPAIGN_PREFIX } },
+          orderBy: { updatedAt: 'desc' },
+          select: { id: true },
+        });
+        if (allSaved.length > MAX_SAVED_CAMPAIGNS && typeof prisma.campaignJob?.deleteMany === 'function') {
+          const toDelete = allSaved.slice(MAX_SAVED_CAMPAIGNS).map((r) => r.id);
+          await prisma.campaignJob.deleteMany({ where: { id: { in: toDelete } } });
+        }
+      }
+    } catch (e) {
+      console.warn('[CsvAutomationRunner] failed to save campaign snapshot:', e);
+    }
+
+    if (wasActive) {
+      this.state.status = 'paused';
+      this.state.remainingSecondsForNext = 0;
+      this.state.queue = snapshotQueue;
+      this.addLog('warning', `💾 Campaign "${resolvedName}" paused & saved to history.`);
+      await this.persistState();
+    }
+
+    return this.buildSavedSummary(savedId, snapshotState, new Date());
+  }
+
+  public async listSavedCampaigns(): Promise<SavedCampaignSummary[]> {
+    if (typeof prisma.campaignJob?.findMany !== 'function') return [];
+    try {
+      const rows = await prisma.campaignJob.findMany({
+        where: { id: { startsWith: SAVED_CAMPAIGN_PREFIX } },
+        orderBy: { updatedAt: 'desc' },
+        take: MAX_SAVED_CAMPAIGNS,
+      });
+      const summaries: SavedCampaignSummary[] = [];
+      for (const row of rows) {
+        try {
+          const parsed = JSON.parse(row.stateJson) as PersistedCampaignPayload;
+          if (parsed && Array.isArray(parsed.queue) && parsed.queue.length > 0) {
+            summaries.push(this.buildSavedSummary(row.id, parsed, row.updatedAt));
+          }
+        } catch {
+          // ignore malformed snapshot
+        }
+      }
+      return summaries;
+    } catch (e) {
+      console.warn('[CsvAutomationRunner] failed to list saved campaigns:', e);
+      return [];
+    }
+  }
+
+  public async restoreSavedCampaign(savedId: string): Promise<AutomationExecutionState> {
+    await this.loadState();
+    if (!savedId || !savedId.startsWith(SAVED_CAMPAIGN_PREFIX)) {
+      throw new Error('Invalid saved campaign ID');
+    }
+
+    const row = await prisma.campaignJob.findUnique({ where: { id: savedId } });
+    if (!row || !row.stateJson) {
+      throw new Error('Saved campaign not found');
+    }
+
+    // Auto-save current campaign progress if it has a non-idle queue
+    if (this.state.queue.length > 0 && this.state.status !== 'idle') {
+      await this.saveCurrentCampaign();
+    }
+
+    // Halt any active loop
+    this.runId += 1;
+    this.isPaused = true;
+    this.isStopped = false;
+    this.cancelActiveSleeps();
+
+    const saved = JSON.parse(row.stateJson) as PersistedCampaignPayload;
+    const restoredQueue = (Array.isArray(saved.queue) ? saved.queue : []).map((item) =>
+      item.status === 'sending' ? { ...item, status: 'queued' as const } : item
+    );
+    const hasRemaining = restoredQueue.some((q) => q.status === 'queued');
+    const restoredStatus: AutomationExecutionState['status'] =
+      saved.status === 'completed' || !hasRemaining ? 'completed' : 'paused';
+
+    this.delaySettings = this.sanitizeDelaySettings(saved.delaySettings);
+    this.defaultCountryCode = saved.defaultCountryCode || '20';
+    this.simulateTyping = typeof saved.simulateTyping === 'boolean' ? saved.simulateTyping : true;
+    this.sessionId = saved.sessionId || row.sessionId || undefined;
+    this.scheduledAt = undefined;
+    this.campaignName = saved.campaignName;
+
+    this.state = {
+      status: restoredStatus,
+      currentIndex: saved.currentIndex || 0,
+      totalRecipients: restoredQueue.length,
+      sentCount: restoredQueue.filter((q) => q.status === 'sent').length,
+      failedCount: restoredQueue.filter((q) => q.status === 'failed').length,
+      skippedDncCount: restoredQueue.filter(
+        (q) => q.status === 'skipped_dnc' || q.status === 'skipped'
+      ).length,
+      remainingSecondsForNext: 0,
+      queue: restoredQueue,
+      logs: Array.isArray(saved.logs) ? saved.logs : [],
+      campaignName: saved.campaignName,
+      sessionId: this.sessionId,
+      startedAt: saved.startedAt,
+      completedAt: saved.completedAt,
+    };
+
+    this.addLog(
+      'info',
+      `📂 Restored saved campaign "${saved.campaignName || savedId}" (${this.state.sentCount}/${this.state.totalRecipients} sent).${hasRemaining ? ' Click Resume to continue.' : ''}`
+    );
+    await this.persistState();
+    return this.state;
+  }
+
+  public async deleteSavedCampaign(savedId: string): Promise<boolean> {
+    if (!savedId || !savedId.startsWith(SAVED_CAMPAIGN_PREFIX)) return false;
+    if (typeof prisma.campaignJob?.delete !== 'function') return false;
+    try {
+      await prisma.campaignJob.delete({ where: { id: savedId } });
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -653,6 +889,11 @@ export class CsvAutomationRunner {
   ): Promise<AutomationExecutionState> {
     await this.loadState();
 
+    // Auto-archive previous campaign progress before replacing it with a new Excel/CSV
+    if (this.state.queue.length > 0 && this.state.status !== 'idle') {
+      await this.saveCurrentCampaign();
+    }
+
     this.runId += 1;
     const currentRunId = this.runId;
     this.isPaused = false;
@@ -662,6 +903,7 @@ export class CsvAutomationRunner {
     this.defaultCountryCode = defaultCountryCode || '20';
     this.simulateTyping = simulateTyping;
     this.sessionId = options?.sessionId ? String(options.sessionId).trim() : undefined;
+    this.campaignName = options?.campaignName ? String(options.campaignName).trim() : undefined;
 
     const scheduledMs =
       options?.scheduledAt && !isNaN(Date.parse(options.scheduledAt))
@@ -687,6 +929,7 @@ export class CsvAutomationRunner {
         errorCode: undefined,
       })),
       logs: [],
+      campaignName: this.campaignName,
       sessionId: this.sessionId,
       scheduledAt: this.scheduledAt,
       startedAt: isFutureSchedule ? undefined : new Date().toISOString(),
@@ -963,6 +1206,7 @@ export class CsvAutomationRunner {
     currentRunId: number,
     scheduledMs: number = 0
   ): Promise<void> {
+    try {
     // 0. Wait for scheduledAt if set in the future
     if (scheduledMs > Date.now()) {
       while (Date.now() < scheduledMs) {
@@ -1162,6 +1406,23 @@ export class CsvAutomationRunner {
           : `🎉 Bulk automation completed successfully! ${finalSent} message(s) delivered${skippedDnc > 0 ? `, ${skippedDnc} skipped (DNC)` : ''}.`
       );
       await this.persistState();
+    }
+    } catch (err: any) {
+      console.error('[CsvAutomationRunner] Fatal loop error:', err);
+      if (this.runId === currentRunId) {
+        this.isPaused = true;
+        this.state.status = 'paused';
+        this.state.remainingSecondsForNext = 0;
+        this.state.queue = this.state.queue.map((item) =>
+          item.status === 'sending' ? { ...item, status: 'queued' } : item
+        );
+        this.syncCounts();
+        this.addLog(
+          'error',
+          `❌ Background automation paused due to server error: ${err?.message || String(err)}`
+        );
+        await this.persistState();
+      }
     }
   }
 }

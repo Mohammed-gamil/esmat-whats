@@ -88,14 +88,14 @@ export function LicenseBadge({ status, onRefresh }: LicenseBadgeProps) {
               </button>
             </div>
 
-            <div className="space-y-2.5 text-xs bg-[#081419] border border-white/10 rounded-xl p-4">
+            <div className="space-y-2.5 text-xs bg-[#0b141a] border border-white/10 rounded-xl p-4">
               <div className="flex justify-between">
                 <span className="text-white/50">Customer</span>
                 <span className="font-semibold text-white">{status.customerName || 'Licensed User'}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-white/50">Plan</span>
-                <span className="font-mono text-[#ff8c5a]">{status.plan || 'pro-monthly'}</span>
+                <span className="font-mono text-[#25D366]">{status.plan || 'pro-monthly'}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-white/50">License Key</span>

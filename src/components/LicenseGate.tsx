@@ -107,8 +107,8 @@ export function LicenseGate({ children }: LicenseGateProps) {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-[#061014] text-white gap-3">
-        <Loader2 className="w-8 h-8 animate-spin text-[#f05a28]" />
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#0b141a] text-white gap-3">
+        <Loader2 className="w-8 h-8 animate-spin text-[#00a884]" />
         <p className="text-xs text-white/60 tracking-wide">Verifying machine license...</p>
       </div>
     );
@@ -119,10 +119,10 @@ export function LicenseGate({ children }: LicenseGateProps) {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#061014] text-white p-4">
+    <div className="min-h-screen flex items-center justify-center bg-[#0b141a] text-white p-4">
       <div className="w-full max-w-md glass-panel rounded-2xl p-6 md:p-8 border border-white/15 shadow-2xl space-y-6">
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-brand-gradient flex items-center justify-center shadow-brand-glow ring-1 ring-[#ff8c5a]/40 shrink-0">
+          <div className="w-12 h-12 rounded-xl bg-brand-gradient flex items-center justify-center shadow-brand-glow ring-1 ring-[#25D366]/40 shrink-0">
             <Lock className="w-6 h-6 text-white" />
           </div>
           <div>
@@ -143,7 +143,7 @@ export function LicenseGate({ children }: LicenseGateProps) {
           </div>
         )}
 
-        <div className="p-3.5 rounded-xl bg-[#081419] border border-white/10 space-y-1.5">
+        <div className="p-3.5 rounded-xl bg-[#0b141a] border border-white/10 space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[11px] uppercase tracking-wider text-white/50 font-semibold">
               This PC Hardware ID (HWID)
@@ -151,7 +151,7 @@ export function LicenseGate({ children }: LicenseGateProps) {
             <button
               type="button"
               onClick={copyHwid}
-              className="text-[11px] text-[#ff8c5a] hover:text-white flex items-center gap-1 cursor-pointer"
+              className="text-[11px] text-[#25D366] hover:text-white flex items-center gap-1 cursor-pointer"
             >
               {copiedHwid ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copiedHwid ? 'Copied' : 'Copy HWID'}</span>
@@ -174,7 +174,7 @@ export function LicenseGate({ children }: LicenseGateProps) {
                 value={licenseKey}
                 onChange={(e) => setLicenseKey(e.target.value.toUpperCase())}
                 placeholder="WA-XXXX-XXXX-XXXX-XXXX"
-                className="w-full bg-[#081419] border border-white/15 rounded-xl pl-9 pr-3 py-2.5 text-sm font-mono text-white placeholder:text-white/30 focus:outline-none focus:border-[#f05a28]"
+                className="w-full bg-[#0b141a] border border-white/15 rounded-xl pl-9 pr-3 py-2.5 text-sm font-mono text-white placeholder:text-white/30 focus:outline-none focus:border-[#00a884]"
                 autoFocus
               />
             </div>
@@ -198,7 +198,7 @@ export function LicenseGate({ children }: LicenseGateProps) {
                     value={serverUrl}
                     onChange={(e) => setServerUrl(e.target.value)}
                     placeholder="https://license.yourdomain.com"
-                    className="w-full bg-[#081419] border border-white/15 rounded-xl pl-8 pr-3 py-2 text-xs font-mono text-white/90 focus:outline-none focus:border-[#f05a28]"
+                    className="w-full bg-[#0b141a] border border-white/15 rounded-xl pl-8 pr-3 py-2 text-xs font-mono text-white/90 focus:outline-none focus:border-[#00a884]"
                   />
                 </div>
               </div>

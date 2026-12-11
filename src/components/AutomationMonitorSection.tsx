@@ -20,6 +20,9 @@ import {
   Check,
   CalendarClock,
   Ban,
+  Bookmark,
+  FolderOpen,
+  Trash2,
 } from 'lucide-react';
 import {
   AutomationExecutionState,
@@ -28,6 +31,7 @@ import {
   MessageVariation,
   RecipientQueueItem,
   CsvParseResult,
+  SavedCampaignSummary,
 } from '@/types/automation';
 import { buildRecipientQueue } from '@/lib/template-engine';
 import { addExecutionLog, createInitialExecutionState } from '@/lib/automation-engine';
@@ -39,6 +43,7 @@ interface AutomationMonitorSectionProps {
   selectedSessionId?: string;
   defaultCountryCode?: string;
   scheduledAt?: string;
+  campaignName?: string;
 }
 
 type QueueFilter = 'all' | 'sent' | 'failed' | 'skipped_dnc' | 'queued';
@@ -50,6 +55,7 @@ export function AutomationMonitorSection({
   selectedSessionId = '',
   defaultCountryCode = '20',
   scheduledAt = '',
+  campaignName,
 }: AutomationMonitorSectionProps) {
   const [executionState, setExecutionState] = useState<AutomationExecutionState>({
     status: 'idle',
@@ -66,6 +72,8 @@ export function AutomationMonitorSection({
   const [retryingSingleId, setRetryingSingleId] = useState<string | null>(null);
   const [isActionLoading, setIsActionLoading] = useState<boolean>(false);
   const [serverSynced, setServerSynced] = useState<boolean>(false);
+  const [savedCampaigns, setSavedCampaigns] = useState<SavedCampaignSummary[]>([]);
+  const [showSavedCampaigns, setShowSavedCampaigns] = useState<boolean>(false);
 
   const terminalContainerRef = useRef<HTMLDivElement>(null);
   const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -111,6 +119,9 @@ export function AutomationMonitorSection({
       try {
         const res = await fetch('/api/whatsapp/automation-runner', { cache: 'no-store' });
         const data = await res.json().catch(() => ({}));
+        if (Array.isArray(data.savedCampaigns)) {
+          setSavedCampaigns(data.savedCampaigns);
+        }
         if (data.success && data.state && data.state.queue && data.state.queue.length > 0) {
           setExecutionState(data.state);
           setServerSynced(true);
@@ -141,6 +152,9 @@ export function AutomationMonitorSection({
           const data = await res.json().catch(() => ({}));
           if (data.success && data.state) {
             setExecutionState(data.state);
+          }
+          if (Array.isArray(data.savedCampaigns)) {
+            setSavedCampaigns(data.savedCampaigns);
           }
         } catch (e) {
           console.warn('[AutomationMonitor] polling error:', e);
@@ -198,6 +212,7 @@ export function AutomationMonitorSection({
         body: JSON.stringify({
           action: 'start',
           queue,
+          campaignName: campaignName || parseResult?.filename || undefined,
           sessionId: selectedSessionId || undefined,
           scheduledAt: scheduledIso,
           minDelaySeconds: minDelaySec,
@@ -219,6 +234,9 @@ export function AutomationMonitorSection({
       });
 
       const data = await res.json().catch(() => ({}));
+      if (Array.isArray(data.savedCampaigns)) {
+        setSavedCampaigns(data.savedCampaigns);
+      }
       if (data.success && data.state) {
         setExecutionState(data.state);
       } else {
@@ -226,6 +244,68 @@ export function AutomationMonitorSection({
       }
     } catch (e: any) {
       alert('Network error starting background automation: ' + (e.message || String(e)));
+    } finally {
+      setIsActionLoading(false);
+    }
+  };
+
+  const handleSaveCurrentCampaign = async () => {
+    if (executionState.queue.length === 0) return;
+    setIsActionLoading(true);
+    try {
+      const res = await fetch('/api/whatsapp/automation-runner', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'save-campaign',
+          name: executionState.campaignName || campaignName || parseResult?.filename,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.state) setExecutionState(data.state);
+      if (Array.isArray(data.savedCampaigns)) setSavedCampaigns(data.savedCampaigns);
+      setShowSavedCampaigns(true);
+    } catch (e) {
+      console.error('Save campaign error:', e);
+    } finally {
+      setIsActionLoading(false);
+    }
+  };
+
+  const handleRestoreSavedCampaign = async (savedId: string) => {
+    setIsActionLoading(true);
+    try {
+      const res = await fetch('/api/whatsapp/automation-runner', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'restore-campaign', savedId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.success && data.state) {
+        setExecutionState(data.state);
+      } else {
+        alert(data.error || 'Failed to restore saved campaign');
+      }
+      if (Array.isArray(data.savedCampaigns)) setSavedCampaigns(data.savedCampaigns);
+    } catch (e: any) {
+      alert('Network error restoring campaign: ' + (e.message || String(e)));
+    } finally {
+      setIsActionLoading(false);
+    }
+  };
+
+  const handleDeleteSavedCampaign = async (savedId: string) => {
+    setIsActionLoading(true);
+    try {
+      const res = await fetch('/api/whatsapp/automation-runner', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete-campaign', savedId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (Array.isArray(data.savedCampaigns)) setSavedCampaigns(data.savedCampaigns);
+    } catch (e) {
+      console.error('Delete saved campaign error:', e);
     } finally {
       setIsActionLoading(false);
     }
@@ -488,8 +568,8 @@ export function AutomationMonitorSection({
                     : executionState.status === 'paused'
                     ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                     : executionState.status === 'completed'
-                    ? 'bg-[#f05a28]/20 text-[#ff8c5a] border-[#f05a28]/40'
-                    : 'bg-[#081419] text-white/50 border-white/10'
+                    ? 'bg-[#00a884]/20 text-[#25D366] border-[#00a884]/40'
+                    : 'bg-[#0b141a] text-white/50 border-white/10'
                 }`}
               >
                 Status: {executionState.status.toUpperCase()}
@@ -551,28 +631,118 @@ export function AutomationMonitorSection({
               <span>{executionState.status === 'scheduled' ? 'Pause Schedule' : 'Pause'}</span>
             </button>
           ) : (
-            <button
-              onClick={handleResumeAutomation}
-              disabled={isActionLoading}
-              className="px-4 py-2.5 text-xs font-bold rounded-xl bg-[#10b981] hover:bg-[#10b981]/90 text-[#081419] font-bold transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              <Play className="w-4 h-4 fill-[#081419]" />
-              <span>Resume Execution</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleResumeAutomation}
+                disabled={isActionLoading}
+                className="px-4 py-2.5 text-xs font-bold rounded-xl bg-[#10b981] hover:bg-[#10b981]/90 text-[#0b141a] font-bold transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <Play className="w-4 h-4 fill-[#0b141a]" />
+                <span>Resume Execution</span>
+              </button>
+              {rows.length > 0 &&
+                parseResult?.filename &&
+                parseResult.filename !== executionState.campaignName && (
+                  <button
+                    onClick={handleStartAutomation}
+                    disabled={isActionLoading}
+                    className="px-4 py-2.5 text-xs font-bold rounded-xl bg-brand-gradient hover:opacity-90 text-white shadow-brand-glow transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                    title="Auto-save current paused progress and start the newly loaded file"
+                  >
+                    <Play className="w-4 h-4 fill-white" />
+                    <span>Start New File</span>
+                  </button>
+                )}
+            </div>
           )}
 
           {executionState.status !== 'idle' && (
             <button
               onClick={handleStopAutomation}
               disabled={isActionLoading}
-              className="px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-[#081419] hover:bg-rose-500/20 hover:text-rose-300 border border-white/10 text-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+              className="px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-[#0b141a] hover:bg-rose-500/20 hover:text-rose-300 border border-white/10 text-slate-200 transition-colors cursor-pointer disabled:opacity-50"
               title="Stop & Reset Queue"
             >
               <Square className="w-4 h-4" />
             </button>
           )}
+
+          {executionState.queue.length > 0 && executionState.status !== 'idle' && (
+            <button
+              onClick={handleSaveCurrentCampaign}
+              disabled={isActionLoading}
+              className="px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-[#0b141a] hover:bg-cyan-500/20 hover:text-cyan-200 border border-white/10 text-slate-200 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              title="Save current campaign progress so you can switch to another Excel/CSV and resume later"
+            >
+              <Bookmark className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Save Progress</span>
+            </button>
+          )}
+
+          {savedCampaigns.length > 0 && (
+            <button
+              onClick={() => setShowSavedCampaigns((prev) => !prev)}
+              className="px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-[#0b141a] hover:bg-white/10 border border-white/10 text-cyan-300 transition-colors flex items-center gap-1.5 cursor-pointer"
+              title="View and resume previously saved campaigns"
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              <span>Saved ({savedCampaigns.length})</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Saved Campaigns Drawer */}
+      {showSavedCampaigns && savedCampaigns.length > 0 && (
+        <div className="p-4 rounded-xl bg-[#0b141a] border border-cyan-500/30 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold text-cyan-200 flex items-center gap-2 uppercase tracking-wider font-mono">
+              <FolderOpen className="w-4 h-4 text-cyan-400" />
+              <span>Saved Campaign Progress ({savedCampaigns.length})</span>
+            </h3>
+            <span className="text-[11px] text-white/45">
+              Previous campaigns are auto-saved when you start a new Excel/CSV
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-60 overflow-y-auto pr-1">
+            {savedCampaigns.map((camp) => (
+              <div
+                key={camp.id}
+                className="p-3 rounded-lg bg-[#111b21]/60 border border-white/10 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-white truncate">{camp.name}</div>
+                  <div className="text-[11px] font-mono text-white/55 mt-0.5 flex items-center gap-2 flex-wrap">
+                    <span className="text-[#10b981]">{camp.sentCount}/{camp.totalRecipients} sent</span>
+                    {camp.queuedCount > 0 && <span className="text-cyan-300">{camp.queuedCount} left</span>}
+                    {camp.failedCount > 0 && <span className="text-rose-400">{camp.failedCount} failed</span>}
+                    <span>• {new Date(camp.updatedAt).toLocaleString()}</span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleRestoreSavedCampaign(camp.id)}
+                    disabled={isActionLoading}
+                    className="px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-[#10b981]/20 hover:bg-[#10b981]/30 border border-[#10b981]/40 text-[#10b981] transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    Restore
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSavedCampaign(camp.id)}
+                    disabled={isActionLoading}
+                    className="p-1.5 rounded-lg bg-white/5 hover:bg-rose-500/20 text-white/50 hover:text-rose-300 transition-colors cursor-pointer disabled:opacity-40"
+                    title="Delete saved snapshot"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Scheduled Campaign Banner */}
       {(executionState.status === 'scheduled' || executionState.scheduledAt) && (
@@ -596,14 +766,14 @@ export function AutomationMonitorSection({
       {/* Progress Metrics Banner & Countdown Timer */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         {/* Progress Bar Metric */}
-        <div className="p-4 rounded-xl bg-[#081419] border border-white/10 space-y-2 col-span-1 md:col-span-2">
+        <div className="p-4 rounded-xl bg-[#0b141a] border border-white/10 space-y-2 col-span-1 md:col-span-2">
           <div className="flex items-center justify-between text-xs font-semibold">
             <span className="text-slate-200">Total Batch Progress:</span>
             <span className="font-mono text-[#10b981] font-bold">{progressPercent}%</span>
           </div>
-          <div className="w-full h-3 bg-[#0d2530] rounded-full overflow-hidden p-0.5">
+          <div className="w-full h-3 bg-[#111b21] rounded-full overflow-hidden p-0.5">
             <div
-              className="h-full bg-gradient-to-r from-[#f05a28] via-[#ff8c5a] to-[#10b981] rounded-full transition-all duration-500"
+              className="h-full bg-gradient-to-r from-[#00a884] via-[#25D366] to-[#10b981] rounded-full transition-all duration-500"
               style={{ width: `${progressPercent}%` }}
             />
           </div>
@@ -620,10 +790,10 @@ export function AutomationMonitorSection({
         </div>
 
         {/* Pacing Delay Countdown Display */}
-        <div className="p-4 rounded-xl bg-[#081419] border border-[#f05a28]/30 flex items-center justify-between col-span-1 md:col-span-2">
+        <div className="p-4 rounded-xl bg-[#0b141a] border border-[#00a884]/30 flex items-center justify-between col-span-1 md:col-span-2">
           <div>
             <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-              <Clock className="w-4 h-4 text-[#ff8c5a]" />
+              <Clock className="w-4 h-4 text-[#25D366]" />
               <span>Inter-Message Countdown Timer:</span>
             </span>
             <p className="text-xs text-white/50 mt-0.5">
@@ -640,12 +810,12 @@ export function AutomationMonitorSection({
           </div>
 
           <div className="text-right">
-            <span className="text-2xl font-bold font-mono text-[#ff8c5a]">
+            <span className="text-2xl font-bold font-mono text-[#25D366]">
               {executionState.remainingSecondsForNext > 0
                 ? formatSeconds(executionState.remainingSecondsForNext)
                 : `${currentDelaySec}s`}
             </span>
-            <span className="block text-[10px] text-[#ff8c5a]/80 font-mono">
+            <span className="block text-[10px] text-[#25D366]/80 font-mono">
               Jitter: {minDelaySec === maxDelaySec ? formatSeconds(minDelaySec) : `${minDelaySec}s–${maxDelaySec}s`}
             </span>
           </div>
@@ -658,7 +828,7 @@ export function AutomationMonitorSection({
         <div className="space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             {/* Filter Tabs */}
-            <div className="flex items-center gap-1 p-1 bg-[#081419] border border-white/10 rounded-xl text-xs font-mono flex-wrap">
+            <div className="flex items-center gap-1 p-1 bg-[#0b141a] border border-white/10 rounded-xl text-xs font-mono flex-wrap">
               <button
                 type="button"
                 onClick={() => setActiveFilter('all')}
@@ -736,7 +906,7 @@ export function AutomationMonitorSection({
               {executionState.queue.length > 0 && (
                 <button
                   onClick={handleExportDeliveryReportCsv}
-                  className="text-xs text-[#ff8c5a] hover:text-white flex items-center gap-1 font-medium bg-white/5 px-2.5 py-1 rounded-lg border border-white/10 cursor-pointer"
+                  className="text-xs text-[#25D366] hover:text-white flex items-center gap-1 font-medium bg-white/5 px-2.5 py-1 rounded-lg border border-white/10 cursor-pointer"
                   title="Export full delivery status report CSV"
                 >
                   <Download className="w-3 h-3" />
@@ -747,7 +917,7 @@ export function AutomationMonitorSection({
           </div>
 
           {/* Queue List Table */}
-          <div className="overflow-hidden rounded-xl border border-white/10 bg-[#081419] max-h-[350px] overflow-y-auto scrollbar-thin">
+          <div className="overflow-hidden rounded-xl border border-white/10 bg-[#0b141a] max-h-[350px] overflow-y-auto scrollbar-thin">
             {filteredQueue.length === 0 ? (
               <div className="p-8 text-center text-xs text-white/40 font-mono">
                 {activeFilter === 'all'
@@ -756,7 +926,7 @@ export function AutomationMonitorSection({
               </div>
             ) : (
               <table className="w-full text-left text-xs font-mono">
-                <thead className="bg-[#0d2530] text-white/60 sticky top-0 border-b border-white/10">
+                <thead className="bg-[#111b21] text-white/60 sticky top-0 border-b border-white/10">
                   <tr>
                     <th className="p-2.5">Target</th>
                     <th className="p-2.5">Variation</th>
@@ -774,7 +944,7 @@ export function AutomationMonitorSection({
                       <tr
                         key={item.id}
                         className={`transition-colors ${
-                          isCurrent ? 'bg-[#f05a28]/15 font-bold' : 'hover:bg-white/5'
+                          isCurrent ? 'bg-[#00a884]/15 font-bold' : 'hover:bg-white/5'
                         }`}
                       >
                         <td className="p-2.5">
@@ -798,7 +968,7 @@ export function AutomationMonitorSection({
                         </td>
 
                         <td className="p-2.5">
-                          <span className="px-2 py-0.5 rounded bg-[#0d2530] text-slate-200 text-[10px] border border-white/10">
+                          <span className="px-2 py-0.5 rounded bg-[#111b21] text-slate-200 text-[10px] border border-white/10">
                             {item.assignedVariation.title}
                           </span>
                         </td>
@@ -810,12 +980,12 @@ export function AutomationMonitorSection({
                                 item.status === 'sent'
                                   ? 'bg-[#10b981]/20 text-[#10b981] border-[#10b981]/40'
                                   : item.status === 'sending'
-                                  ? 'bg-[#f05a28]/20 text-[#ff8c5a] border-[#f05a28]/40 animate-pulse'
+                                  ? 'bg-[#00a884]/20 text-[#25D366] border-[#00a884]/40 animate-pulse'
                                   : item.status === 'failed'
                                   ? 'bg-rose-500/20 text-rose-400 border-rose-500/40'
                                   : item.status === 'skipped_dnc' || item.status === 'skipped'
                                   ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                                  : 'bg-[#0d2530] text-white/50 border-white/10'
+                                  : 'bg-[#111b21] text-white/50 border-white/10'
                               }`}
                             >
                               {item.status === 'skipped_dnc' ? 'SKIPPED (DNC)' : item.status}
@@ -849,7 +1019,7 @@ export function AutomationMonitorSection({
         </div>
 
         {/* Real-time Execution Terminal Logs Column */}
-        <div className="space-y-3 bg-[#081419] p-4 rounded-xl border border-white/10 font-mono flex flex-col justify-between">
+        <div className="space-y-3 bg-[#0b141a] p-4 rounded-xl border border-white/10 font-mono flex flex-col justify-between">
           <div className="flex items-center justify-between border-b border-white/10 pb-2">
             <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
               <Terminal className="w-4 h-4 text-[#06b6d4]" />

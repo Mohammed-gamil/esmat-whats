@@ -17,6 +17,8 @@ import {
 import { OpenWaSessionDto } from '@/types/openwa-session';
 import { formatWhatsAppPhone, formatWhatsAppJid } from '@/lib/phone-formatter';
 import { parseCsv } from '@/lib/csv-parser';
+import { CountryCodeSelector } from '@/components/CountryCodeSelector';
+import { AUTO_COUNTRY_CODE } from '@/lib/country-codes';
 
 interface GroupItem {
   id: string;
@@ -45,7 +47,7 @@ export function BulkMemberAdder({ sessions, selectedSessionId }: BulkMemberAdder
   const [rawText, setRawText] = useState<string>('');
   const [chunkSize, setChunkSize] = useState<number>(5);
   const [delayBetweenBatchesSec, setDelayBetweenBatchesSec] = useState<number>(15);
-  const [defaultCountryCode, setDefaultCountryCode] = useState<string>('20');
+  const [defaultCountryCode, setDefaultCountryCode] = useState<string>(AUTO_COUNTRY_CODE);
 
   const [queue, setQueue] = useState<MemberQueueItem[]>([]);
   const [isRunning, setIsRunning] = useState<boolean>(false);
@@ -320,12 +322,11 @@ export function BulkMemberAdder({ sessions, selectedSessionId }: BulkMemberAdder
             </div>
             <div>
               <label className="text-[10px] text-white/50 block font-mono mb-1">Country Prefix:</label>
-              <input
-                type="text"
+              <CountryCodeSelector
                 value={defaultCountryCode}
-                onChange={(e) => setDefaultCountryCode(e.target.value.replace(/[^\d]/g, ''))}
+                onChange={setDefaultCountryCode}
                 disabled={isRunning}
-                className="w-full bg-[#0d2530] border border-white/10 rounded-lg p-2 text-xs font-mono text-white text-center font-bold"
+                compact
               />
             </div>
           </div>

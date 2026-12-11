@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { OpenWaSessionDto, QrCodeResponseDto } from '@/types/openwa-session';
 import { OpenWaClient } from '@/lib/openwa-client';
+import { ModalDialog } from './ui/ModalDialog';
 
 interface OpenWaQrPairingModalProps {
   session: OpenWaSessionDto;
@@ -125,30 +126,32 @@ export function OpenWaQrPairingModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-[#0d2530] border border-white/10 rounded-2xl max-w-lg w-full p-6 space-y-5 shadow-2xl relative overflow-hidden">
+    <ModalDialog open onClose={onClose} labelledBy="qr-pairing-modal-title">
+      <div className="bg-[#111b21] border border-white/15 rounded-2xl w-[92vw] max-w-lg p-6 space-y-5 shadow-2xl relative overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/10 pb-4">
           <div>
-            <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <QrIcon className="w-5 h-5 text-[#ff8c5a]" />
+            <h3 id="qr-pairing-modal-title" className="text-base font-bold text-[#e9edef] flex items-center gap-2">
+              <QrIcon className="w-5 h-5 text-[#25D366]" />
               <span>Authenticate WhatsApp Session</span>
             </h3>
-            <p className="text-xs text-white/50 mt-0.5 font-mono">
-              Session Name: <span className="text-[#ff8c5a] font-bold">{session.name}</span> ({session.id})
+            <p className="text-xs text-[#8696a0] mt-0.5 font-mono">
+              Session Name: <span className="text-[#25D366] font-bold">{session.name}</span> ({session.id})
             </p>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg bg-[#081419] hover:bg-white/10 text-white/60 hover:text-white transition-colors"
+            aria-label="Close dialog"
+            className="p-1.5 rounded-lg bg-[#202c33] hover:bg-white/10 text-[#8696a0] hover:text-[#e9edef] transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Tab Toggle: QR Code vs Pairing Code */}
-        <div className="flex items-center gap-2 p-1 rounded-xl bg-[#081419] border border-white/10">
+        <div className="flex items-center gap-2 p-1 rounded-xl bg-[#0b141a] border border-white/10">
           <button
             onClick={() => setActiveTab('qr')}
             className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-2 ${
@@ -194,16 +197,16 @@ export function OpenWaQrPairingModal({
             </p>
 
             {/* Spacious, High-Res QR Card with Target Brackets & Laser Scan */}
-            <div className="relative mx-auto w-72 h-72 sm:w-80 sm:h-80 bg-white rounded-3xl p-5 border border-white/20 shadow-[0_0_50px_rgba(240,90,40,0.25)] flex items-center justify-center overflow-hidden">
+            <div className="relative mx-auto w-72 h-72 sm:w-80 sm:h-80 bg-white rounded-3xl p-5 border border-white/20 shadow-[0_0_50px_rgba(0,168,132,0.25)] flex items-center justify-center overflow-hidden">
               {/* High-tech Corner Target Brackets */}
-              <div className="absolute top-2 left-2 w-6 h-6 border-t-4 border-l-4 border-[#f05a28] rounded-tl-xl pointer-events-none z-10" />
-              <div className="absolute top-2 right-2 w-6 h-6 border-t-4 border-r-4 border-[#f05a28] rounded-tr-xl pointer-events-none z-10" />
-              <div className="absolute bottom-2 left-2 w-6 h-6 border-b-4 border-l-4 border-[#f05a28] rounded-bl-xl pointer-events-none z-10" />
-              <div className="absolute bottom-2 right-2 w-6 h-6 border-b-4 border-r-4 border-[#f05a28] rounded-br-xl pointer-events-none z-10" />
+              <div className="absolute top-2 left-2 w-6 h-6 border-t-4 border-l-4 border-[#00a884] rounded-tl-xl pointer-events-none z-10" />
+              <div className="absolute top-2 right-2 w-6 h-6 border-t-4 border-r-4 border-[#00a884] rounded-tr-xl pointer-events-none z-10" />
+              <div className="absolute bottom-2 left-2 w-6 h-6 border-b-4 border-l-4 border-[#00a884] rounded-bl-xl pointer-events-none z-10" />
+              <div className="absolute bottom-2 right-2 w-6 h-6 border-b-4 border-r-4 border-[#00a884] rounded-br-xl pointer-events-none z-10" />
 
               {loadingQr && !qrCodeData ? (
                 <div className="flex flex-col items-center justify-center text-slate-800 space-y-3">
-                  <RefreshCw className="w-10 h-10 animate-spin text-[#f05a28]" />
+                  <RefreshCw className="w-10 h-10 animate-spin text-[#00a884]" />
                   <span className="text-xs font-mono font-semibold text-slate-600">Generating HD QR Code...</span>
                 </div>
               ) : qrError && !qrCodeData ? (
@@ -225,7 +228,7 @@ export function OpenWaQrPairingModal({
                     className="w-full h-full object-contain block mx-auto rounded-xl"
                   />
                   {/* Subtle Laser Scanner Animation Line */}
-                  <div className="absolute left-1 right-1 h-1 bg-gradient-to-r from-transparent via-[#f05a28] to-transparent shadow-[0_0_12px_#f05a28] animate-qr-scan pointer-events-none z-20" />
+                  <div className="absolute left-1 right-1 h-1 bg-gradient-to-r from-transparent via-[#25D366] to-transparent shadow-[0_0_12px_#25D366] animate-qr-scan pointer-events-none z-20" />
                 </div>
               ) : (
                 <span className="text-xs text-slate-500">QR Code Unavailable</span>
@@ -233,15 +236,15 @@ export function OpenWaQrPairingModal({
             </div>
 
             {/* QR Refetch Counter */}
-            <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-[#081419] border border-white/10 text-xs font-mono">
-              <span className="text-white/60 flex items-center gap-2">
-                <RefreshCw className={`w-4 h-4 ${loadingQr ? 'animate-spin text-[#ff8c5a]' : 'text-slate-400'}`} />
-                Auto-refreshes in <span className="text-[#ff8c5a] font-bold">{qrRefreshSeconds}s</span>
+            <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-[#0b141a] border border-white/10 text-xs font-mono">
+              <span className="text-[#8696a0] flex items-center gap-2">
+                <RefreshCw className={`w-4 h-4 ${loadingQr ? 'animate-spin text-[#25D366]' : 'text-[#8696a0]'}`} />
+                Auto-refreshes in <span className="text-[#25D366] font-bold">{qrRefreshSeconds}s</span>
               </span>
               <button
                 onClick={fetchQr}
                 disabled={loadingQr}
-                className="text-[#ff8c5a] hover:text-[#ffa77f] font-bold underline transition-colors"
+                className="text-[#25D366] hover:text-[#e9edef] font-bold underline transition-colors"
               >
                 Refresh Now
               </button>
@@ -269,7 +272,7 @@ export function OpenWaQrPairingModal({
                       value={phoneNumberInput}
                       onChange={(e) => setPhoneNumberInput(e.target.value)}
                       placeholder="e.g. 628123456789 or 14155550123"
-                      className="w-full bg-[#081419] border border-white/10 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white font-mono focus:outline-none focus:border-[#f05a28]"
+                      className="w-full bg-[#0b141a] border border-white/10 rounded-xl pl-9 pr-3 py-2.5 text-xs text-[#e9edef] font-mono focus:outline-none focus:border-[#00a884]"
                     />
                   </div>
                   <button
@@ -297,23 +300,23 @@ export function OpenWaQrPairingModal({
 
             {/* Formatted Pairing Code Result Display */}
             {pairingCodeResult && (
-              <div className="p-4 rounded-xl bg-[#081419] border border-[#10b981]/40 text-center space-y-2">
-                <span className="text-[11px] text-white/60 uppercase font-mono block">
+              <div className="p-4 rounded-xl bg-[#0b141a] border border-[#00a884]/40 text-center space-y-2">
+                <span className="text-[11px] text-[#8696a0] uppercase font-mono block">
                   Your 8-Character WhatsApp Pairing Code:
                 </span>
                 <div className="flex items-center justify-center gap-3">
-                  <span className="text-2xl font-black font-mono tracking-widest text-[#10b981] bg-[#10b981]/10 px-4 py-2 rounded-xl border border-[#10b981]/30">
+                  <span className="text-2xl font-black font-mono tracking-widest text-[#25D366] bg-[#00a884]/10 px-4 py-2 rounded-xl border border-[#00a884]/30">
                     {pairingCodeResult.slice(0, 4)} - {pairingCodeResult.slice(4)}
                   </span>
                   <button
                     onClick={handleCopyPairingCode}
-                    className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
+                    className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-[#e9edef] transition-colors"
                     title="Copy code"
                   >
-                    {copiedCode ? <Check className="w-5 h-5 text-emerald-400" /> : <Copy className="w-5 h-5" />}
+                    {copiedCode ? <Check className="w-5 h-5 text-[#25D366]" /> : <Copy className="w-5 h-5" />}
                   </button>
                 </div>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-[#8696a0]">
                   Open WhatsApp on phone &gt; Linked Devices &gt; Link with phone number instead &gt; Type code above.
                 </p>
               </div>
@@ -322,13 +325,13 @@ export function OpenWaQrPairingModal({
         )}
 
         {/* Footer info note */}
-        <div className="p-3 rounded-xl bg-[#081419] border border-white/5 text-[11px] text-white/50 flex items-start gap-2">
+        <div className="p-3 rounded-xl bg-[#0b141a] border border-white/5 text-[11px] text-[#8696a0] flex items-start gap-2">
           <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
           <span>
-            Once linked, WhatsApp session status will automatically transition from <code className="text-amber-300">qr_ready</code> to <code className="text-emerald-400 font-bold">ready</code>.
+            Once linked, WhatsApp session status will automatically transition from <code className="text-amber-300">qr_ready</code> to <code className="text-[#25D366] font-bold">ready</code>.
           </span>
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

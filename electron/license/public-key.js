@@ -2,5 +2,7 @@
 // Only the Ed25519 PUBLIC key is embedded in the client app.
 const LICENSE_PUBLIC_KEY_PEM = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEApZpN/oVyTu2dyFQN8QxFw5XyC5q3lS1qUDSebrxltFo=\n-----END PUBLIC KEY-----\n";
 const DEFAULT_LICENSE_SERVER_URL = process.env.LICENSE_SERVER_URL || 'https://whatsapp-agent-license-server.vercel.app';
+// SHA-256 hash of the owner's private lifetime master license key
+const MASTER_LICENSE_KEY_HASH = '436670a5a7e301eaccb19e917fde05a90362064e87405c72a8d11be1c46edbde';
 
-module.exports = { LICENSE_PUBLIC_KEY_PEM, DEFAULT_LICENSE_SERVER_URL };
+module.exports = { LICENSE_PUBLIC_KEY_PEM, DEFAULT_LICENSE_SERVER_URL, MASTER_LICENSE_KEY_HASH };

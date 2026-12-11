@@ -4,10 +4,22 @@ import path from 'path';
 import os from 'os';
 import axios from 'axios';
 import { getHardwareId } from './hwid';
-import { LICENSE_PUBLIC_KEY_PEM, DEFAULT_LICENSE_SERVER_URL } from './public-key';
+import { LICENSE_PUBLIC_KEY_PEM, DEFAULT_LICENSE_SERVER_URL, MASTER_LICENSE_KEY_HASH } from './public-key';
 
 const LEASE_MAX_CLOCK_DRIFT_MS = 5 * 60 * 1000;
 const APP_SALT = 'wa-sales-agent-ed25519-vault-v1';
+
+export function isMasterLicenseKey(key: string): boolean {
+  if (!key || typeof key !== 'string' || !MASTER_LICENSE_KEY_HASH) return false;
+  const clean = key.trim().toUpperCase();
+  if (!clean) return false;
+  const digest = crypto.createHash('sha256').update(clean).digest('hex');
+  try {
+    return crypto.timingSafeEqual(Buffer.from(digest, 'hex'), Buffer.from(MASTER_LICENSE_KEY_HASH, 'hex'));
+  } catch {
+    return false;
+  }
+}
 
 export interface LicenseStatus {
   valid: boolean;
@@ -29,6 +41,7 @@ interface StoredLicenseState {
   serverUrl: string;
   lastSeenServerTime: number;
   updatedAt: number;
+  isMaster?: boolean;
 }
 
 function base64UrlDecode(str: string): Buffer {
@@ -201,6 +214,20 @@ export function getLocalLicenseStatus(): LicenseStatus {
     };
   }
 
+  if (stored.isMaster && isMasterLicenseKey(stored.licenseKey)) {
+    return {
+      valid: true,
+      code: 'ACTIVE',
+      hwid,
+      plan: 'lifetime-master',
+      customerName: 'Owner (Lifetime)',
+      expiresAt: '2099-12-31T23:59:59.000Z',
+      daysRemaining: 99999,
+      licenseKeyMasked: maskLicenseKey(stored.licenseKey),
+      serverUrl: stored.serverUrl || DEFAULT_LICENSE_SERVER_URL,
+    };
+  }
+
   const result = verifyLeaseToken(stored.leaseToken, hwid, LICENSE_PUBLIC_KEY_PEM, stored.lastSeenServerTime || 0);
   if (!result.valid) {
     return {
@@ -234,6 +261,18 @@ export async function activateLicenseOnline(licenseKey: string, serverUrlOverrid
 
   if (!cleanKey) {
     return { valid: false, code: 'BAD_REQUEST', error: 'License key is required.', hwid, serverUrl };
+  }
+
+  if (isMasterLicenseKey(cleanKey)) {
+    writeStored({
+      licenseKey: cleanKey,
+      leaseToken: 'MASTER-LIFETIME',
+      serverUrl,
+      lastSeenServerTime: Date.now(),
+      updatedAt: Date.now(),
+      isMaster: true,
+    });
+    return getLocalLicenseStatus();
   }
 
   try {
@@ -285,6 +324,10 @@ export async function refreshLicenseOnline(): Promise<LicenseStatus> {
     return getLocalLicenseStatus();
   }
 
+  if (stored.isMaster && isMasterLicenseKey(stored.licenseKey)) {
+    return getLocalLicenseStatus();
+  }
+
   const serverUrl = (stored.serverUrl || DEFAULT_LICENSE_SERVER_URL).trim().replace(/\/+$/, '');
   try {
     const res = await axios.post(
@@ -331,7 +374,7 @@ export async function refreshLicenseOnline(): Promise<LicenseStatus> {
 export async function deactivateLicenseOnline(): Promise<LicenseStatus> {
   const hwid = getHardwareId();
   const stored = readStored();
-  if (stored?.licenseKey) {
+  if (stored?.licenseKey && !stored.isMaster) {
     const serverUrl = (stored.serverUrl || DEFAULT_LICENSE_SERVER_URL).trim().replace(/\/+$/, '');
     try {
       await axios.post(

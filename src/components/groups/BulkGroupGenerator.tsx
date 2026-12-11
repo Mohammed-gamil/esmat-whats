@@ -18,6 +18,8 @@ import {
 import { OpenWaSessionDto } from '@/types/openwa-session';
 import { formatWhatsAppPhone } from '@/lib/phone-formatter';
 import { parseCsv } from '@/lib/csv-parser';
+import { CountryCodeSelector } from '@/components/CountryCodeSelector';
+import { AUTO_COUNTRY_CODE } from '@/lib/country-codes';
 
 interface QueueItem {
   phone: string;
@@ -39,7 +41,7 @@ export function BulkGroupGenerator({ sessions, selectedSessionId }: BulkGroupGen
   const [initialBatchSize, setInitialBatchSize] = useState<number>(5);
   const [chunkSize, setChunkSize] = useState<number>(5);
   const [delayBetweenBatchesSec, setDelayBetweenBatchesSec] = useState<number>(15);
-  const [defaultCountryCode, setDefaultCountryCode] = useState<string>('20');
+  const [defaultCountryCode, setDefaultCountryCode] = useState<string>(AUTO_COUNTRY_CODE);
 
   const [createdGroupId, setCreatedGroupId] = useState<string | null>(null);
   const [inviteLink, setInviteLink] = useState<string | null>(null);
@@ -380,7 +382,7 @@ export function BulkGroupGenerator({ sessions, selectedSessionId }: BulkGroupGen
           </div>
 
           {/* Pacing Settings */}
-          <div className="grid grid-cols-3 gap-3 p-3.5 rounded-xl bg-[#081419] border border-white/10">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-[#081419] border border-white/10">
             <div>
               <label className="text-[10px] text-white/50 block font-mono mb-1">Initial Cap:</label>
               <input
@@ -414,6 +416,15 @@ export function BulkGroupGenerator({ sessions, selectedSessionId }: BulkGroupGen
                 onChange={(e) => setDelayBetweenBatchesSec(parseInt(e.target.value) || 15)}
                 disabled={isRunning}
                 className="w-full bg-[#0d2530] border border-white/10 rounded-lg p-2 text-xs font-mono text-white text-center"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] text-white/50 block font-mono mb-1">Country Prefix:</label>
+              <CountryCodeSelector
+                value={defaultCountryCode}
+                onChange={setDefaultCountryCode}
+                disabled={isRunning}
+                compact
               />
             </div>
           </div>

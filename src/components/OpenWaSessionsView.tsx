@@ -381,7 +381,7 @@ export function OpenWaSessionsView() {
             className={`px-3 py-2.5 text-xs font-mono rounded-xl border transition-all flex items-center gap-1.5 cursor-pointer ${
               isLivePolling
                 ? 'bg-[#10b981]/15 text-[#10b981] border-[#10b981]/30 font-semibold'
-                : 'bg-[#081419] text-white/50 border-white/10'
+                : 'bg-[#0b141a] text-white/50 border-white/10'
             }`}
             title="Toggle automatic status polling every 3 seconds"
           >
@@ -392,7 +392,7 @@ export function OpenWaSessionsView() {
           <button
             onClick={() => fetchSessionsList(true)}
             disabled={loading}
-            className="px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-[#081419] hover:bg-white/10 text-white/70 hover:text-white border border-white/10 transition-colors flex items-center gap-1.5 cursor-pointer"
+            className="px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-[#0b141a] hover:bg-white/10 text-white/70 hover:text-white border border-white/10 transition-colors flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -490,7 +490,7 @@ export function OpenWaSessionsView() {
 
       {/* Search & Filter Bar */}
       {sessions.length > 0 && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0d2530] p-3.5 rounded-xl border border-white/10">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#111b21] p-3.5 rounded-xl border border-white/10">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-white/40 absolute left-3 top-2.5" />
             <input
@@ -498,7 +498,7 @@ export function OpenWaSessionsView() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search sessions by name, UUID, or phone number..."
-              className="w-full bg-[#081419] border border-white/10 rounded-lg pl-9 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#f05a28]"
+              className="w-full bg-[#0b141a] border border-white/10 rounded-lg pl-9 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#00a884]"
             />
           </div>
 
@@ -507,7 +507,7 @@ export function OpenWaSessionsView() {
             <select
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
-              className="bg-[#081419] border border-white/10 text-white text-xs rounded-lg px-3 py-1.5 font-mono focus:outline-none focus:border-[#f05a28]"
+              className="bg-[#0b141a] border border-white/10 text-white text-xs rounded-lg px-3 py-1.5 font-mono focus:outline-none focus:border-[#00a884]"
             >
               <option value="all">All Statuses ({totalSessions})</option>
               <option value="ready">Ready ({readyCount})</option>
@@ -521,12 +521,12 @@ export function OpenWaSessionsView() {
       {/* Sessions Grid */}
       {loading && sessions.length === 0 ? (
         <div className="p-12 text-center glass-panel rounded-2xl space-y-3">
-          <RefreshCw className="w-8 h-8 animate-spin text-[#ff8c5a] mx-auto" />
+          <RefreshCw className="w-8 h-8 animate-spin text-[#25D366] mx-auto" />
           <p className="text-xs text-slate-300 font-mono">Connecting & loading WhatsApp sessions...</p>
         </div>
       ) : filteredSessions.length === 0 ? (
         <div className="p-12 text-center glass-panel rounded-2xl space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-[#f05a28]/15 border border-[#f05a28]/30 flex items-center justify-center text-[#ff8c5a] mx-auto">
+          <div className="w-14 h-14 rounded-2xl bg-[#00a884]/15 border border-[#00a884]/30 flex items-center justify-center text-[#25D366] mx-auto">
             <Layers className="w-7 h-7" />
           </div>
           <div className="max-w-md mx-auto space-y-1">
@@ -574,7 +574,7 @@ export function OpenWaSessionsView() {
       {/* DNC / Opt-Out Blacklist Drawer */}
       {showDncDrawer && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex justify-end">
-          <div className="w-full max-w-md bg-[#0d2530] border-l border-white/15 h-full flex flex-col shadow-2xl">
+          <div className="w-full max-w-md bg-[#111b21] border-l border-white/15 h-full flex flex-col shadow-2xl">
             <div className="p-5 border-b border-white/10 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center text-rose-400">
@@ -589,13 +589,13 @@ export function OpenWaSessionsView() {
               </div>
               <button
                 onClick={() => setShowDncDrawer(false)}
-                className="p-1.5 rounded-lg bg-[#081419] hover:bg-white/10 text-white/60 hover:text-white cursor-pointer"
+                className="p-1.5 rounded-lg bg-[#0b141a] hover:bg-white/10 text-white/60 hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-4 border-b border-white/10 space-y-3 bg-[#081419]/60">
+            <div className="p-4 border-b border-white/10 space-y-3 bg-[#0b141a]/60">
               <form onSubmit={handleAddDnc} className="space-y-2">
                 <label className="text-[11px] font-semibold text-slate-200 block">
                   Add Number to Do-Not-Contact List:
@@ -606,12 +606,12 @@ export function OpenWaSessionsView() {
                     value={newDncPhone}
                     onChange={(e) => setNewDncPhone(e.target.value)}
                     placeholder="e.g. +14155550199"
-                    className="flex-1 bg-[#081419] border border-white/10 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#f05a28]"
+                    className="flex-1 bg-[#0b141a] border border-white/10 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#00a884]"
                   />
                   <select
                     value={newDncReason}
                     onChange={(e) => setNewDncReason(e.target.value)}
-                    className="bg-[#081419] border border-white/10 rounded-lg px-2 py-2 text-xs text-white focus:outline-none"
+                    className="bg-[#0b141a] border border-white/10 rounded-lg px-2 py-2 text-xs text-white focus:outline-none"
                   >
                     <option value="manual">Manual</option>
                     <option value="opt_out">Opt-Out</option>
@@ -634,7 +634,7 @@ export function OpenWaSessionsView() {
                   value={dncSearch}
                   onChange={(e) => setDncSearch(e.target.value)}
                   placeholder="Filter blacklisted numbers..."
-                  className="w-full bg-[#081419] border border-white/10 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#06b6d4]"
+                  className="w-full bg-[#0b141a] border border-white/10 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#06b6d4]"
                 />
               </div>
 
@@ -648,7 +648,7 @@ export function OpenWaSessionsView() {
             <div className="flex-1 overflow-y-auto p-4 space-y-2 scrollbar-thin">
               {dncLoading ? (
                 <div className="p-8 text-center text-xs text-white/50 font-mono space-y-2">
-                  <RefreshCw className="w-5 h-5 animate-spin mx-auto text-[#ff8c5a]" />
+                  <RefreshCw className="w-5 h-5 animate-spin mx-auto text-[#25D366]" />
                   <div>Loading DNC blacklist...</div>
                 </div>
               ) : filteredDnc.length === 0 ? (
@@ -661,7 +661,7 @@ export function OpenWaSessionsView() {
                 filteredDnc.map((entry) => (
                   <div
                     key={entry.id || entry.phone}
-                    className="p-3 rounded-xl bg-[#081419] border border-white/10 flex items-center justify-between gap-3"
+                    className="p-3 rounded-xl bg-[#0b141a] border border-white/10 flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
                       <div className="text-xs font-mono font-bold text-white truncate">

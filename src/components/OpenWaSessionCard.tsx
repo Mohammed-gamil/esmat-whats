@@ -222,15 +222,15 @@ export function OpenWaSessionCard({
 
         {/* Details Grid */}
         <div className="grid grid-cols-2 gap-2 text-xs font-mono pt-1">
-          <div className="p-2 rounded-lg bg-[#081419] border border-white/5 space-y-0.5">
+          <div className="p-2 rounded-lg bg-[#0b141a] border border-white/5 space-y-0.5">
             <span className="text-[10px] text-white/40 block">Phone Number</span>
             <span className="text-white font-bold flex items-center gap-1">
-              <Phone className="w-3 h-3 text-[#ff8c5a]" />
+              <Phone className="w-3 h-3 text-[#25D366]" />
               {session.phone || <span className="text-white/30 italic font-normal">Not Connected</span>}
             </span>
           </div>
 
-          <div className="p-2 rounded-lg bg-[#081419] border border-white/5 space-y-0.5">
+          <div className="p-2 rounded-lg bg-[#0b141a] border border-white/5 space-y-0.5">
             <span className="text-[10px] text-white/40 block">Push Profile Name</span>
             <span className="text-white font-bold flex items-center gap-1">
               <User className="w-3 h-3 text-[#06b6d4]" />
@@ -241,7 +241,7 @@ export function OpenWaSessionCard({
 
         {/* PROMINENT INLINE QR DISPLAY PANEL (When status is qr_ready) */}
         {statusLower === 'qr_ready' && (
-          <div className="p-4 rounded-2xl bg-[#081419] border border-amber-500/40 space-y-3 text-center shadow-lg">
+          <div className="p-4 rounded-2xl bg-[#0b141a] border border-amber-500/40 space-y-3 text-center shadow-lg">
             <div className="flex items-center justify-between text-xs font-mono">
               <span className="text-amber-400 font-bold flex items-center gap-1.5">
                 <QrCode className="w-4 h-4 animate-pulse" />
@@ -317,7 +317,7 @@ export function OpenWaSessionCard({
           {statusLower === 'qr_ready' || statusLower === 'initializing' ? (
             <button
               onClick={() => setShowQrModal(true)}
-              className="px-3 py-1.5 text-xs font-bold rounded-lg bg-amber-500 hover:bg-amber-400 text-[#081419] font-bold transition-all flex items-center gap-1.5 shadow-md animate-bounce"
+              className="px-3 py-1.5 text-xs font-bold rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0b141a] font-bold transition-all flex items-center gap-1.5 shadow-md animate-bounce"
             >
               <QrCode className="w-3.5 h-3.5" />
               <span>Scan QR / Pairing Code</span>
@@ -368,7 +368,7 @@ export function OpenWaSessionCard({
       {/* Delete Confirmation Modal Dialog */}
       {showDeleteConfirm && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#0d2530] border border-rose-500/40 rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-2xl">
+          <div className="bg-[#111b21] border border-rose-500/40 rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-2xl">
             <div className="flex items-center gap-3 text-rose-400">
               <AlertTriangle className="w-6 h-6 shrink-0" />
               <h4 className="text-base font-bold text-white">Delete Session?</h4>

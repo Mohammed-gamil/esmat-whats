@@ -44,6 +44,7 @@ export async function GET(req: NextRequest) {
   try {
     const runner = CsvAutomationRunner.getInstance();
     const data = await runner.getState();
+    const savedCampaigns = await runner.listSavedCampaigns();
 
     const format = (req.nextUrl.searchParams.get('format') || 'json').toLowerCase();
     if (format === 'csv') {
@@ -70,7 +71,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    return NextResponse.json({ success: true, ...data });
+    return NextResponse.json({ success: true, ...data, savedCampaigns });
   } catch (error: any) {
     return NextResponse.json(
       { success: false, error: error.message || 'Failed to fetch automation state' },
@@ -93,6 +94,9 @@ export async function POST(req: NextRequest) {
       recipientId,
       sessionId,
       scheduledAt,
+      campaignName,
+      savedId,
+      name,
     } = body;
 
     const mergedDelaySettings = buildMergedDelaySettings(body);
@@ -113,9 +117,30 @@ export async function POST(req: NextRequest) {
         {
           sessionId: sessionId ? String(sessionId).trim() : undefined,
           scheduledAt: scheduledAt ? String(scheduledAt).trim() : undefined,
+          campaignName: campaignName ? String(campaignName).trim() : undefined,
         }
       );
-      return NextResponse.json({ success: true, state });
+      const savedCampaigns = await runner.listSavedCampaigns();
+      return NextResponse.json({ success: true, state, savedCampaigns });
+    }
+
+    if (action === 'save-campaign') {
+      const saved = await runner.saveCurrentCampaign(name ? String(name).trim() : undefined);
+      const data = await runner.getState();
+      const savedCampaigns = await runner.listSavedCampaigns();
+      return NextResponse.json({ success: Boolean(saved), saved, ...data, savedCampaigns });
+    }
+
+    if (action === 'restore-campaign' && savedId) {
+      const state = await runner.restoreSavedCampaign(String(savedId));
+      const savedCampaigns = await runner.listSavedCampaigns();
+      return NextResponse.json({ success: true, state, savedCampaigns });
+    }
+
+    if (action === 'delete-campaign' && savedId) {
+      const deleted = await runner.deleteSavedCampaign(String(savedId));
+      const savedCampaigns = await runner.listSavedCampaigns();
+      return NextResponse.json({ success: deleted, savedCampaigns });
     }
 
     if (action === 'pause') {
@@ -145,7 +170,8 @@ export async function POST(req: NextRequest) {
 
     if (action === 'sync') {
       const data = await runner.getState();
-      return NextResponse.json({ success: true, ...data });
+      const savedCampaigns = await runner.listSavedCampaigns();
+      return NextResponse.json({ success: true, ...data, savedCampaigns });
     }
 
     return NextResponse.json({ success: false, error: 'Invalid action' }, { status: 400 });
