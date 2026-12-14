@@ -122,11 +122,20 @@ export function LicenseGate({ children }: LicenseGateProps) {
     <div className="min-h-screen flex items-center justify-center bg-[#0b141a] text-white p-4">
       <div className="w-full max-w-md glass-panel rounded-2xl p-6 md:p-8 border border-white/15 shadow-2xl space-y-6">
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-brand-gradient flex items-center justify-center shadow-brand-glow ring-1 ring-[#25D366]/40 shrink-0">
-            <Lock className="w-6 h-6 text-white" />
+          <div className="w-14 h-14 rounded-2xl bg-[#0b152b] flex items-center justify-center shadow-lg ring-1 ring-blue-500/40 shrink-0 p-1 overflow-hidden">
+            <img
+              src="/brand/quart-mascot-wave.png"
+              alt="quart-ai mascot"
+              className="w-full h-full object-contain"
+            />
           </div>
           <div>
-            <h1 className="text-lg font-bold text-white">License Activation Required</h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-lg font-bold text-white">Whats-Flow Activation</h1>
+              <span className="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 text-[10px] font-semibold border border-blue-500/30">
+                quart-ai
+              </span>
+            </div>
             <p className="text-xs text-white/60">
               Hardware-locked monthly subscription • Ed25519 verified
             </p>

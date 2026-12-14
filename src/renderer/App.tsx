@@ -54,19 +54,27 @@ export default function Home() {
           {/* Compact WhatsApp-themed Header */}
           <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 glass-panel rounded-2xl px-4 py-3.5 shadow-2xl">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-brand-gradient flex items-center justify-center text-white font-bold shadow-brand-glow ring-1 ring-[#25D366]/40 shrink-0">
-                <MessageCircle className="w-5 h-5 text-white stroke-[2.25]" />
+              <div className="w-10 h-10 rounded-xl bg-[#0b152b] flex items-center justify-center shadow-lg ring-1 ring-blue-500/40 shrink-0 overflow-hidden p-1">
+                <img
+                  src="/brand/quart-mascot-wave.png"
+                  alt="quart-ai mascot"
+                  className="w-full h-full object-contain"
+                />
               </div>
               <div className="min-w-0">
                 <h1 className="text-base sm:text-lg font-bold text-[#e9edef] flex items-center gap-2 flex-wrap">
-                  <span>WhatsApp Automation</span>
+                  <span>Whats-Flow</span>
+                  <span className="px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 text-[11px] border border-blue-500/35 font-semibold inline-flex items-center gap-1">
+                    <img src="/brand/quart-icon.png" alt="quart-ai" className="w-3.5 h-3.5 rounded-sm" />
+                    quart-ai
+                  </span>
                   <span className="px-2 py-0.5 rounded-full bg-[#00a884]/15 text-[#25D366] text-[11px] border border-[#00a884]/35 font-mono font-semibold">
                     v1.1
                   </span>
                   <LicenseBadge status={licenseStatus} onRefresh={refreshLicense} />
                 </h1>
                 <p className="text-[11px] text-[#8696a0] truncate">
-                  Bulk Outreach, Live CRM Inbox, AI Auto-Reply &amp; Session Gateway
+                  WhatsApp Automation, Live CRM Inbox &amp; AI Auto-Reply by quart-ai
                 </p>
               </div>
             </div>

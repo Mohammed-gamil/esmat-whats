@@ -1,5 +1,5 @@
 export async function register() {
-  if (process.env.NEXT_RUNTIME === "nodejs") {
+  {
     try {
       const { startSendWorker } = await import("@/services/send-queue");
       await startSendWorker();
@@ -9,3 +9,4 @@ export async function register() {
     }
   }
 }
+

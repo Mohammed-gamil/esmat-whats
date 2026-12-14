@@ -1,23 +1,37 @@
 const fs = require('fs');
 const path = require('path');
-const { autoUpdater } = require('electron-updater');
-const { ipcMain, app } = require('electron');
+const { autoUpdater, ipcMain, app } = require('electron');
+
+function resolveGithubRepo() {
+  if (process.env.GITHUB_UPDATES_REPO && process.env.GITHUB_UPDATES_REPO.trim()) {
+    return process.env.GITHUB_UPDATES_REPO.trim();
+  }
+  try {
+    const cfgPath = path.join(__dirname, 'update-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      if (cfg && typeof cfg.repo === 'string' && cfg.repo.trim()) {
+        return cfg.repo.trim();
+      }
+    }
+  } catch { /* ignore invalid config */ }
+  return '';
+}
 
 function initAutoUpdater(mainWindow) {
-  if (!app.isPackaged) {
-    console.log('[AutoUpdater]: Skipped in development mode.');
+  if (!app.isPackaged || process.platform !== 'win32') {
+    console.log('[AutoUpdater]: Skipped (dev mode or non-Windows platform).');
     return;
   }
 
-  const updateYml = path.join(process.resourcesPath || '', 'app-update.yml');
-  if (!fs.existsSync(updateYml)) {
-    console.log('[AutoUpdater]: No app-update.yml configured — skipping background checks.');
+  const repo = resolveGithubRepo();
+  if (!repo || !/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo)) {
+    console.log('[AutoUpdater]: No GitHub repo configured in electron/update-config.json — skipping updates.');
     return;
   }
 
-  // Auto-updater configuration
-  autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = true;
+  const feedUrl = `https://github.com/${repo}/releases/latest/download`;
+  autoUpdater.setFeedURL({ url: feedUrl });
 
   function sendStatusToWindow(status, payload = {}) {
     console.log(`[AutoUpdater]: ${status}`, payload);
@@ -30,52 +44,49 @@ function initAutoUpdater(mainWindow) {
     sendStatusToWindow('checking');
   });
 
-  autoUpdater.on('update-available', (info) => {
-    sendStatusToWindow('available', { version: info.version, releaseNotes: info.releaseNotes });
+  autoUpdater.on('update-available', () => {
+    sendStatusToWindow('available');
   });
 
-  autoUpdater.on('update-not-available', (info) => {
-    sendStatusToWindow('not-available', { version: info.version });
+  autoUpdater.on('update-not-available', () => {
+    sendStatusToWindow('not-available');
   });
 
   autoUpdater.on('error', (err) => {
-    sendStatusToWindow('error', { error: err.message });
+    sendStatusToWindow('error', { error: err?.message || 'Update check failed' });
   });
 
-  autoUpdater.on('download-progress', (progressObj) => {
-    sendStatusToWindow('downloading', {
-      percent: Math.round(progressObj.percent),
-      bytesPerSecond: progressObj.bytesPerSecond,
-      transferred: progressObj.transferred,
-      total: progressObj.total,
-    });
+  autoUpdater.on('update-downloaded', (_event, releaseNotes, releaseName) => {
+    sendStatusToWindow('downloaded', { version: releaseName || 'latest', releaseNotes: releaseNotes || '' });
   });
 
-  autoUpdater.on('update-downloaded', (info) => {
-    sendStatusToWindow('downloaded', { version: info.version });
-  });
-
-  // IPC Event Handlers
+  // Squirrel autoUpdater downloads automatically once checkForUpdates finds a new release.
   ipcMain.on('check-for-updates', () => {
-    autoUpdater.checkForUpdates().catch((err) => {
-      sendStatusToWindow('error', { error: err.message });
-    });
+    try {
+      autoUpdater.checkForUpdates();
+    } catch (err) {
+      sendStatusToWindow('error', { error: err?.message || 'Update check failed' });
+    }
   });
 
   ipcMain.on('download-update', () => {
-    autoUpdater.downloadUpdate().catch((err) => {
-      sendStatusToWindow('error', { error: err.message });
-    });
+    try {
+      autoUpdater.checkForUpdates();
+    } catch (err) {
+      sendStatusToWindow('error', { error: err?.message || 'Update check failed' });
+    }
   });
 
   ipcMain.on('install-update', () => {
     autoUpdater.quitAndInstall();
   });
 
-  // Initial check 5 seconds after launch
+  // Initial background check 10s after launch (never touches %APPDATA% license/DB files)
   setTimeout(() => {
-    autoUpdater.checkForUpdates().catch(() => {});
-  }, 5000);
+    try {
+      autoUpdater.checkForUpdates();
+    } catch { /* ignore background check errors */ }
+  }, 10000);
 }
 
 module.exports = { initAutoUpdater };

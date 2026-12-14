@@ -1,10 +1,10 @@
 @echo off
-title WhatsApp AI Sales Agent - Build Single EXE
+title Whats-Flow - Build Single EXE
 color 0B
 cls
 
 echo ======================================================================
-echo  WhatsApp AI Sales Agent - Single-EXE Builder for Windows
+echo  Whats-Flow - Single-EXE Builder for Windows
 echo  Produces ONE Setup.exe (dashboard + OpenWA gateway inside)
 echo ======================================================================
 echo.
@@ -83,7 +83,7 @@ if %errorlevel% neq 0 (
     pause
     exit /b 1
 )
-call npm run standalone:prepare
+call echo Backend staged by npm run build
 if %errorlevel% neq 0 (
     echo [X] ERROR: standalone prepare failed.
     pause
@@ -120,3 +120,4 @@ echo ======================================================================
 echo.
 explorer out\make\squirrel.windows\x64
 pause
+

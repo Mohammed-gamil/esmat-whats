@@ -49,3 +49,12 @@ license-server/data/
 license-server/.env
 license-server/.env.keys
 .vault-key
+
+# Vite + staged backend
+/dist-ui
+/.stage
+/src/server/routes.generated.ts
+/electron/backend-integrity.json
+*.zip
+contacts_*.csv
+
