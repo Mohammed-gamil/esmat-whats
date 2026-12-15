@@ -26,6 +26,11 @@ export interface ClientLicenseUsage {
   maxSessions: number;
   allowAiAutoReply: boolean;
   allowGroupSuite: boolean;
+  daysRemaining?: number;
+  serverTotalUsed?: number;
+  pendingUsageDelta?: number;
+  lastSyncedAt?: string | null;
+  hardStopReason?: string | null;
 }
 
 export interface ClientLicenseEntitlements {

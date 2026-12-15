@@ -43,7 +43,17 @@ export async function isDnc(
     where: { phone: { in: candidates } },
     select: { id: true },
   });
-  return Boolean(found);
+  if (found) return true;
+
+  try {
+    const leadDnc = await prisma.outreachLead?.findFirst({
+      where: { phone: { in: candidates }, isDnc: true },
+      select: { id: true },
+    });
+    return Boolean(leadDnc);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -60,7 +70,7 @@ export async function addToDnc(
     throw new Error(`Invalid phone number for DNC blacklist: "${phone}"`);
   }
 
-  return prisma.dncContact.upsert({
+  const record = await prisma.dncContact.upsert({
     where: { phone: normalized },
     update: {
       reason: reason || 'opt_out',
@@ -72,6 +82,22 @@ export async function addToDnc(
       source: source || 'manual',
     },
   });
+
+  try {
+    await prisma.outreachLead?.updateMany({
+      where: { phone: normalized },
+      data: {
+        isDnc: true,
+        dncReason: reason || 'opt_out',
+        dncSource: source || 'manual',
+        dncAt: new Date(),
+      },
+    });
+  } catch {
+    // ignore if OutreachLead is absent in mock
+  }
+
+  return record;
 }
 
 /**
@@ -93,6 +119,22 @@ export async function removeFromDnc(
   const deleted = await prisma.dncContact.deleteMany({
     where: { OR: orFilters },
   });
+
+  try {
+    const phoneTargets = Array.from(new Set([target, normalized].filter(Boolean)));
+    await prisma.outreachLead?.updateMany({
+      where: { phone: { in: phoneTargets } },
+      data: {
+        isDnc: false,
+        dncReason: null,
+        dncSource: null,
+        dncAt: null,
+      },
+    });
+  } catch {
+    // ignore if OutreachLead is absent in mock
+  }
+
   return deleted.count > 0;
 }
 

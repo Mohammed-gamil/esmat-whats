@@ -7,6 +7,14 @@ export async function register() {
     } catch (err) {
       console.warn("[Instrumentation] Could not start send queue worker:", err);
     }
+
+    try {
+      const { OpenWaHealthMonitor } = await import("@/services/openwa-health-monitor");
+      OpenWaHealthMonitor.getInstance().start();
+      console.log("[Instrumentation] OpenWA idle keep-alive health monitor started");
+    } catch (err) {
+      console.warn("[Instrumentation] Could not start OpenWA health monitor:", err);
+    }
   }
 }
 

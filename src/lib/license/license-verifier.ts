@@ -73,6 +73,14 @@ function getAppVersion(): string {
   return '1.1.0';
 }
 
+export interface ServerUsagePayload {
+  quotaDate: string;
+  dailyUsed: number;
+  maxMessagesPerDay: number;
+  remainingToday: number;
+  totalUsed: number;
+}
+
 export interface LicenseStatus {
   valid: boolean;
   code: string;
@@ -83,9 +91,12 @@ export interface LicenseStatus {
   expiresAt?: string;
   leaseExpiresAt?: string;
   daysRemaining?: number;
+  serverTimeMs?: number;
   licenseKeyMasked?: string;
   serverUrl: string;
   entitlements?: LicenseEntitlements;
+  usage?: ServerUsagePayload;
+  hardStopReason?: string | null;
   update?: UpdateManifest;
   isMaster?: boolean;
 }
@@ -189,7 +200,9 @@ export function verifyLeaseToken(
     return { valid: false as const, code: 'CLOCK_ROLLBACK', error: 'System clock rollback detected. Connect to internet to re-sync.' };
   }
 
-  if (!payload.licenseExpiresAt || nowMs >= payload.licenseExpiresAt) {
+  const effectiveNow = Math.max(nowMs, lastSeenServerTime || 0, payload.serverTime || 0);
+
+  if (!payload.licenseExpiresAt || effectiveNow >= payload.licenseExpiresAt) {
     return { valid: false as const, code: 'EXPIRED', error: 'Your monthly license has expired. Please renew.' };
   }
 
@@ -201,7 +214,7 @@ export function verifyLeaseToken(
     valid: true as const,
     code: 'ACTIVE',
     payload,
-    daysRemaining: Math.max(0, Math.ceil((payload.licenseExpiresAt - nowMs) / 86_400_000)),
+    daysRemaining: Math.max(0, Math.ceil((payload.licenseExpiresAt - effectiveNow) / 86_400_000)),
   };
 }
 
@@ -310,9 +323,11 @@ export function getLocalLicenseStatus(): LicenseStatus {
     expiresAt: new Date(result.payload.licenseExpiresAt).toISOString(),
     leaseExpiresAt: new Date(result.payload.exp).toISOString(),
     daysRemaining: result.daysRemaining,
+    serverTimeMs: Math.max(stored.lastSeenServerTime || 0, Number(result.payload.serverTime || 0)),
     licenseKeyMasked: maskLicenseKey(stored.licenseKey),
     serverUrl: stored.serverUrl || DEFAULT_LICENSE_SERVER_URL,
     entitlements: normalizeEntitlements(result.payload.entitlements),
+    usage: result.payload.usage,
     update: stored.update,
   };
 }
@@ -460,6 +475,158 @@ export async function refreshLicenseOnline(): Promise<LicenseStatus> {
   }
 
   return getLocalLicenseStatus();
+}
+
+export interface ServerSyncResponse {
+  synced: boolean;
+  offline: boolean;
+  status: LicenseStatus;
+  serverTimeMs: number;
+  daysRemaining: number;
+  expiresAt?: string;
+  usage?: ServerUsagePayload;
+  hardStopReason?: string | null;
+}
+
+/**
+ * Syncs subscription days, entitlements, and batched usage_delta with the license server.
+ */
+export async function syncLicenseOnlineWithUsage(
+  usageDelta: number = 0,
+  batchId: string = ''
+): Promise<ServerSyncResponse> {
+  const local = getLocalLicenseStatus();
+  if (isDevBypassEnabled()) {
+    return {
+      synced: true,
+      offline: false,
+      status: local,
+      serverTimeMs: Date.now(),
+      daysRemaining: local.daysRemaining ?? 30,
+      expiresAt: local.expiresAt,
+      hardStopReason: null,
+    };
+  }
+
+  const hwid = getHardwareId();
+  const stored = readStored();
+  if (!stored?.licenseKey) {
+    return {
+      synced: false,
+      offline: false,
+      status: local,
+      serverTimeMs: Date.now(),
+      daysRemaining: 0,
+      hardStopReason: local.code || 'UNACTIVATED',
+    };
+  }
+
+  if (stored.isMaster && isMasterLicenseKey(stored.licenseKey)) {
+    return {
+      synced: true,
+      offline: false,
+      status: local,
+      serverTimeMs: Date.now(),
+      daysRemaining: 99999,
+      expiresAt: local.expiresAt,
+      hardStopReason: null,
+    };
+  }
+
+  const serverUrl = (stored.serverUrl || DEFAULT_LICENSE_SERVER_URL).trim().replace(/\/+$/, '');
+  try {
+    const res = await axios.post(
+      `${serverUrl}/api/license/sync`,
+      {
+        licenseKey: stored.licenseKey,
+        hwid,
+        usageDelta: Math.max(0, Math.floor(Number(usageDelta) || 0)),
+        batchId: String(batchId || '').trim(),
+        appVersion: getAppVersion(),
+      },
+      { timeout: 10000, validateStatus: () => true }
+    );
+
+    if (res.status === 403 || res.status === 404) {
+      const serverTime = Number(res.data?.serverTime || Date.now());
+      writeStored({
+        ...stored,
+        leaseToken: '',
+        lastSeenServerTime: Math.max(stored.lastSeenServerTime || 0, serverTime),
+        updatedAt: Date.now(),
+      });
+      const revokedStatus: LicenseStatus = {
+        valid: false,
+        code: res.data?.code || 'REVOKED',
+        error: res.data?.error || 'License is no longer valid.',
+        hwid,
+        licenseKeyMasked: maskLicenseKey(stored.licenseKey),
+        serverUrl,
+        daysRemaining: 0,
+        serverTimeMs: serverTime,
+        hardStopReason: res.data?.hardStopReason || res.data?.code || 'REVOKED',
+      };
+      return {
+        synced: true,
+        offline: false,
+        status: revokedStatus,
+        serverTimeMs: serverTime,
+        daysRemaining: 0,
+        hardStopReason: revokedStatus.hardStopReason,
+      };
+    }
+
+    if (res.status === 200 && res.data?.success && res.data?.leaseToken) {
+      const serverTime = Number(res.data.serverTime || Date.now());
+      const check = verifyLeaseToken(res.data.leaseToken, hwid, LICENSE_PUBLIC_KEY_PEM, serverTime, serverTime);
+      if (check.valid) {
+        writeStored({
+          ...stored,
+          leaseToken: res.data.leaseToken,
+          lastSeenServerTime: Math.max(stored.lastSeenServerTime || 0, serverTime),
+          updatedAt: Date.now(),
+          update: res.data.update || stored.update,
+        });
+      }
+      const nextStatus = getLocalLicenseStatus();
+      const usage: ServerUsagePayload | undefined = res.data.usage;
+      const daysRemaining =
+        typeof res.data.daysRemaining === 'number'
+          ? res.data.daysRemaining
+          : nextStatus.daysRemaining ?? 0;
+      const hardStopReason = res.data.hardStopReason ?? null;
+
+      return {
+        synced: true,
+        offline: false,
+        status: {
+          ...nextStatus,
+          daysRemaining,
+          serverTimeMs: serverTime,
+          usage: usage || nextStatus.usage,
+          hardStopReason,
+        },
+        serverTimeMs: serverTime,
+        daysRemaining,
+        expiresAt: res.data.expiresAt || nextStatus.expiresAt,
+        usage,
+        hardStopReason,
+      };
+    }
+  } catch {
+    // Offline fallback: preserve local pending delta & cached lease
+  }
+
+  return {
+    synced: false,
+    offline: true,
+    status: local,
+    serverTimeMs: Math.max(Date.now(), stored.lastSeenServerTime || 0),
+    daysRemaining: local.daysRemaining ?? 0,
+    expiresAt: local.expiresAt,
+    usage: local.usage,
+    hardStopReason: local.valid ? null : local.code,
+  };
 }
 
 export async function deactivateLicenseOnline(): Promise<LicenseStatus> {

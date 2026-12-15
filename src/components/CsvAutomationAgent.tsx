@@ -25,7 +25,9 @@ import { SavedTemplatesSection } from './SavedTemplatesSection';
 import { MessageBuilderSection } from './MessageBuilderSection';
 import { DelaySettingsSection } from './DelaySettingsSection';
 import { AutomationMonitorSection } from './AutomationMonitorSection';
+import { CampaignOverlapPanel } from './CampaignOverlapPanel';
 import { parseCsv, SAMPLE_CSV_DATASETS } from '@/lib/csv-parser';
+import { formatWhatsAppPhone } from '@/lib/phone-formatter';
 import {
   AUTO_COUNTRY_CODE,
   detectListCountryCodes,
@@ -88,10 +90,21 @@ function formatCompactDelay(delaySettings: DelaySettings): string {
   return `${fmt(min)}–${fmt(max)}`;
 }
 
-export function CsvAutomationAgent() {
+interface CsvAutomationAgentProps {
+  initialFollowUpDraft?: CsvParseResult | null;
+  onClearFollowUpDraft?: () => void;
+}
+
+export function CsvAutomationAgent({
+  initialFollowUpDraft,
+  onClearFollowUpDraft,
+}: CsvAutomationAgentProps = {}) {
   const initialParse = parseCsv(DEFAULT_B2B_CSV, 'b2b_outreach_sample.csv');
 
   const [parseResult, setParseResult] = useState<CsvParseResult | null>(initialParse);
+  const [followUpBanner, setFollowUpBanner] = useState<string | null>(null);
+  const [overlapEnabled, setOverlapEnabled] = useState<boolean>(false);
+  const [overlapSkippedPhones, setOverlapSkippedPhones] = useState<Set<string>>(new Set());
   const [variations, setVariations] = useState<MessageVariation[]>(DEFAULT_VARIATIONS);
   const [delaySettings, setDelaySettings] = useState<DelaySettings>({
     delaySeconds: 15,
@@ -269,6 +282,21 @@ export function CsvAutomationAgent() {
     }
   }, []);
 
+  // Apply follow-up draft passed from "My Leads" one-click flow
+  React.useEffect(() => {
+    if (!initialFollowUpDraft || !initialFollowUpDraft.rows?.length) return;
+    setParseResult(initialFollowUpDraft);
+    setVerifySummary(null);
+    setVerifyResults([]);
+    setVerifyError(null);
+    setOverlapSkippedPhones(new Set());
+    setFollowUpBanner(
+      `Loaded ${initialFollowUpDraft.rows.length} follow-up lead(s) with saved variables from My Leads.`
+    );
+    applyCountryAutoDetection(initialFollowUpDraft);
+    onClearFollowUpDraft?.();
+  }, [initialFollowUpDraft, onClearFollowUpDraft, applyCountryAutoDetection]);
+
   const handleCsvParsed = (next: CsvParseResult) => {
     setParseResult(next);
     setVerifySummary(null);
@@ -376,7 +404,23 @@ export function CsvAutomationAgent() {
     );
   };
 
-  const activeRecipientsCount = parseResult?.validRowsCount || 0;
+  const recipientColName = parseResult?.recipientColumn || 'phone';
+  const effectiveParseResult = React.useMemo(() => {
+    if (!parseResult) return null;
+    if (!overlapEnabled || overlapSkippedPhones.size === 0) return parseResult;
+    const filteredRows = parseResult.rows.filter((row) => {
+      const raw = String(row[recipientColName] || '').trim();
+      const norm = formatWhatsAppPhone(raw, defaultCountryCode) || raw.replace(/[^\d]/g, '');
+      return !overlapSkippedPhones.has(raw) && !overlapSkippedPhones.has(norm);
+    });
+    return {
+      ...parseResult,
+      rows: filteredRows,
+      validRowsCount: filteredRows.length,
+    };
+  }, [parseResult, overlapEnabled, overlapSkippedPhones, recipientColName, defaultCountryCode]);
+
+  const activeRecipientsCount = effectiveParseResult?.validRowsCount || 0;
   const detectedHeadersCount = parseResult?.headers.length || 0;
   const badRowsCount = verifyResults.filter((r) => r.exists === false || r.isDnc).length;
 
@@ -391,6 +435,20 @@ export function CsvAutomationAgent() {
 
   return (
     <div className="space-y-5 max-w-6xl mx-auto pb-12">
+      {followUpBanner && (
+        <div className="p-3.5 rounded-2xl wa-alert-mint text-xs flex items-center justify-between gap-3">
+          <span>
+            <strong>Follow-up Draft Ready:</strong> {followUpBanner}
+          </span>
+          <button
+            type="button"
+            onClick={() => setFollowUpBanner(null)}
+            className="underline font-semibold cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       {/* Authentic WhatsApp Numbered Stepper */}
       <nav
         aria-label="Campaign setup steps"
@@ -634,16 +692,28 @@ export function CsvAutomationAgent() {
         )}
       </section>
 
+      {/* Campaign Overlap & Duplicate Filter (Toggleable ON/OFF + 3 Quick Presets) */}
+      <section id="step-overlap-filter">
+        <CampaignOverlapPanel
+          parseResult={parseResult}
+          defaultCountryCode={defaultCountryCode}
+          enabled={overlapEnabled}
+          onToggleEnabled={setOverlapEnabled}
+          skippedPhones={overlapSkippedPhones}
+          onChangeSkippedPhones={setOverlapSkippedPhones}
+        />
+      </section>
+
       {/* Step 5: Deterministic Execution & Live Batch Monitor */}
       <section id="step-automation-monitor">
         <AutomationMonitorSection
-          parseResult={parseResult}
+          parseResult={effectiveParseResult}
           variations={variations}
           delaySettings={delaySettings}
           selectedSessionId={selectedSessionId}
           defaultCountryCode={defaultCountryCode}
           scheduledAt={scheduledAt}
-          campaignName={parseResult?.filename}
+          campaignName={effectiveParseResult?.filename}
         />
       </section>
     </div>

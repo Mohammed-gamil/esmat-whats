@@ -225,6 +225,74 @@ class LicenseStore {
     return true;
   }
 
+  /**
+   * Computes normalized UTC daily & total usage snapshot for a license record.
+   */
+  computeUsageSnapshot(record, entitlements, nowMs = Date.now()) {
+    const today = new Date(nowMs).toISOString().slice(0, 10);
+    const rawUsage = record?.usage && typeof record.usage === 'object' ? record.usage : {};
+    const sameDay = rawUsage.quotaDate === today;
+    const dailyUsed = sameDay ? Math.max(0, Math.floor(Number(rawUsage.dailyUsed) || 0)) : 0;
+    const totalUsed = Math.max(0, Math.floor(Number(rawUsage.totalUsed) || 0));
+    const maxMessagesPerDay = Math.max(1, Math.floor(Number(entitlements?.maxMessagesPerDay) || 500));
+    return {
+      quotaDate: today,
+      dailyUsed,
+      maxMessagesPerDay,
+      remainingToday: Math.max(0, maxMessagesPerDay - dailyUsed),
+      totalUsed,
+    };
+  }
+
+  /**
+   * Atomically increments license usage with UTC rollover and idempotent batchId dedup.
+   */
+  async recordUsage(key, delta, batchId, entitlements, nowMs = Date.now()) {
+    const normalized = String(key || '').trim().toUpperCase();
+    const cleanDelta = Math.max(0, Math.min(100_000, Math.floor(Number(delta) || 0)));
+    const cleanBatchId = String(batchId || '').trim().slice(0, 128);
+    const today = new Date(nowMs).toISOString().slice(0, 10);
+
+    let applied = false;
+    const updated = await this.update(normalized, (existing) => {
+      const curUsage = existing.usage && typeof existing.usage === 'object' ? existing.usage : {};
+      const seenBatches = Array.isArray(curUsage.processedBatchIds) ? [...curUsage.processedBatchIds] : [];
+      const baseDaily = curUsage.quotaDate === today ? Math.max(0, Math.floor(Number(curUsage.dailyUsed) || 0)) : 0;
+      const baseTotal = Math.max(0, Math.floor(Number(curUsage.totalUsed) || 0));
+
+      if (cleanDelta <= 0 || (cleanBatchId && seenBatches.includes(cleanBatchId))) {
+        return {
+          ...existing,
+          usage: {
+            quotaDate: today,
+            dailyUsed: baseDaily,
+            totalUsed: baseTotal,
+            processedBatchIds: seenBatches.slice(-50),
+          },
+        };
+      }
+
+      applied = true;
+      if (cleanBatchId) seenBatches.push(cleanBatchId);
+      return {
+        ...existing,
+        usage: {
+          quotaDate: today,
+          dailyUsed: baseDaily + cleanDelta,
+          totalUsed: baseTotal + cleanDelta,
+          processedBatchIds: seenBatches.slice(-50),
+        },
+      };
+    });
+
+    if (!updated) return null;
+    return {
+      record: updated,
+      applied,
+      usage: this.computeUsageSnapshot(updated, entitlements, nowMs),
+    };
+  }
+
   // ---- Releases Manifest ----
   async getReleases() {
     const rel = await this._readJson(RELEASES_KEY, DEFAULT_RELEASES);

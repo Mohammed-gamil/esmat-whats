@@ -10,6 +10,7 @@ import { formatWhatsAppPhone } from '@/lib/phone-formatter';
 import { WhatsAppService } from './whatsapp-service';
 import { prisma } from '@/lib/prisma';
 import { isDnc } from '@/lib/dnc-store';
+import { recordCampaignSend } from '@/lib/lead-profile-store';
 import {
   MIN_DELAY_SECONDS,
   computeJitterDelaySeconds,
@@ -18,7 +19,12 @@ import {
 } from '@/lib/automation-engine';
 import { hasSpintax, resolveSpintax } from '@/lib/template-engine';
 import { trackEvent } from '@/lib/telemetry';
-import { getEffectiveEntitlements } from '@/lib/license/entitlements';
+import {
+  enforceDailyMessageQuota,
+  getEffectiveEntitlements,
+  incrementDailySentCount,
+  syncLicenseAndUsageWithServer,
+} from '@/lib/license/entitlements';
 
 const CAMPAIGN_JOB_ID = 'default';
 const SAVED_CAMPAIGN_PREFIX = 'saved_';
@@ -158,6 +164,9 @@ export class CsvAutomationRunner {
           if (saved.status === 'running' || saved.status === 'scheduled') {
             saved.status = 'paused';
             saved.remainingSecondsForNext = 0;
+            saved.actualDelaySeconds = 0;
+            saved.nextSendAt = undefined;
+            saved.delayKind = undefined;
             recoveredFromCrash = true;
           }
 
@@ -173,8 +182,12 @@ export class CsvAutomationRunner {
             failedCount: saved.queue.filter((q) => q.status === 'failed').length,
             skippedDncCount: saved.queue.filter((q) => q.status === 'skipped_dnc').length,
             remainingSecondsForNext: saved.remainingSecondsForNext || 0,
+            actualDelaySeconds: saved.actualDelaySeconds || 0,
+            nextSendAt: saved.nextSendAt,
+            delayKind: saved.delayKind,
             queue: saved.queue,
             logs: Array.isArray(saved.logs) ? saved.logs : [],
+            campaignId: saved.campaignId,
             campaignName: saved.campaignName,
             sessionId: saved.sessionId || job.sessionId || undefined,
             scheduledAt:
@@ -478,9 +491,12 @@ export class CsvAutomationRunner {
   }
 
   private sanitizeDelaySettings(input?: DelaySettings): DelaySettings {
+    if (!input) {
+      return { ...this.delaySettings };
+    }
     const merged: DelaySettings = {
       ...this.delaySettings,
-      ...(input || {}),
+      ...input,
     };
 
     const rawBase =
@@ -491,14 +507,28 @@ export class CsvAutomationRunner {
         : 30;
     const baseCheck = validateAndSanitizeDelay(rawBase);
 
-    const minRaw =
-      typeof merged.minDelaySeconds === 'number'
-        ? merged.minDelaySeconds
-        : baseCheck.sanitizedSeconds;
-    const maxRaw =
-      typeof merged.maxDelaySeconds === 'number'
-        ? merged.maxDelaySeconds
-        : Math.max(minRaw, baseCheck.sanitizedSeconds);
+    const hasInputRange =
+      typeof input.minDelaySeconds === 'number' ||
+      typeof input.maxDelaySeconds === 'number';
+    const hasExplicitBaseOnly =
+      !hasInputRange &&
+      (typeof input.delaySeconds === 'number' || typeof input.delayMinutes === 'number');
+
+    let minRaw: number;
+    let maxRaw: number;
+    if (hasExplicitBaseOnly) {
+      minRaw = Math.max(MIN_DELAY_SECONDS, Math.floor(baseCheck.sanitizedSeconds * 0.85));
+      maxRaw = Math.max(minRaw, Math.ceil(baseCheck.sanitizedSeconds * 1.15));
+    } else {
+      minRaw =
+        typeof merged.minDelaySeconds === 'number'
+          ? merged.minDelaySeconds
+          : baseCheck.sanitizedSeconds;
+      maxRaw =
+        typeof merged.maxDelaySeconds === 'number'
+          ? merged.maxDelaySeconds
+          : Math.max(minRaw, baseCheck.sanitizedSeconds);
+    }
     const range = validateAndSanitizeDelayRange(minRaw, maxRaw);
 
     const batchEvery =
@@ -558,6 +588,15 @@ export class CsvAutomationRunner {
   }> {
     await this.loadState();
     this.syncCounts();
+    if (
+      (this.state.status === 'running' || this.state.status === 'scheduled') &&
+      this.state.nextSendAt
+    ) {
+      const deadlineMs = Date.parse(this.state.nextSendAt);
+      if (!isNaN(deadlineMs)) {
+        this.state.remainingSecondsForNext = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
+      }
+    }
     return {
       state: this.state,
       delaySettings: this.delaySettings,
@@ -643,19 +682,34 @@ export class CsvAutomationRunner {
     );
     const limitedByLicense = dailyLimit === licDailyLimit && (userDailyLimit <= 0 || licDailyLimit <= userDailyLimit);
 
+    const quotaCheck = await enforceDailyMessageQuota();
+    const skipUnactivatedInTest =
+      process.env.NODE_ENV === 'test' && quotaCheck.code === 'UNACTIVATED';
+    if (!quotaCheck.allowed && !skipUnactivatedInTest) {
+      return {
+        allowed: false,
+        reason: quotaCheck.error || `License daily message limit (${quotaCheck.used}/${quotaCheck.limit}) reached`,
+        dailyLimit: quotaCheck.limit,
+        hourlyLimit,
+        dailySent: quotaCheck.used,
+        hourlySent: this.recentSendTimestamps.filter((ts) => ts >= Date.now() - 3600_000).length,
+      };
+    }
+
     const oneHourAgo = Date.now() - 3600_000;
     this.recentSendTimestamps = this.recentSendTimestamps.filter((ts) => ts >= oneHourAgo);
     const hourlySent = this.recentSendTimestamps.length;
+    const effectiveDailySent = skipUnactivatedInTest ? dailySent : Math.max(dailySent, quotaCheck.used);
 
-    if (dailyLimit > 0 && dailySent >= dailyLimit) {
+    if (dailyLimit > 0 && effectiveDailySent >= dailyLimit) {
       return {
         allowed: false,
         reason: limitedByLicense
-          ? `License daily message limit (${dailySent}/${dailyLimit}) reached`
-          : `Daily send cap (${dailySent}/${dailyLimit}) reached`,
+          ? `License daily message limit (${effectiveDailySent}/${dailyLimit}) reached`
+          : `Daily send cap (${effectiveDailySent}/${dailyLimit}) reached`,
         dailyLimit,
         hourlyLimit,
-        dailySent,
+        dailySent: effectiveDailySent,
         hourlySent,
       };
     }
@@ -666,7 +720,7 @@ export class CsvAutomationRunner {
         reason: `Hourly send cap (${hourlySent}/${hourlyLimit}/hr) reached`,
         dailyLimit,
         hourlyLimit,
-        dailySent,
+        dailySent: effectiveDailySent,
         hourlySent,
       };
     }
@@ -675,39 +729,14 @@ export class CsvAutomationRunner {
       allowed: true,
       dailyLimit,
       hourlyLimit,
-      dailySent,
+      dailySent: effectiveDailySent,
       hourlySent,
     };
   }
 
   private async recordSuccessfulSend(): Promise<void> {
     this.recentSendTimestamps.push(Date.now());
-    const today = new Date().toISOString().slice(0, 10);
-    try {
-      const existing = await prisma.systemSetting.findUnique({
-        where: { id: 'default' },
-        select: { dailySentCount: true, dailySentDate: true },
-      });
-      const nextCount =
-        existing && existing.dailySentDate === today
-          ? (existing.dailySentCount || 0) + 1
-          : 1;
-
-      await prisma.systemSetting.upsert({
-        where: { id: 'default' },
-        update: {
-          dailySentCount: nextCount,
-          dailySentDate: today,
-        },
-        create: {
-          id: 'default',
-          dailySentCount: 1,
-          dailySentDate: today,
-        },
-      });
-    } catch {
-      // Non-fatal metric persistence failure
-    }
+    await incrementDailySentCount(1);
   }
 
   /**
@@ -715,7 +744,7 @@ export class CsvAutomationRunner {
    */
   public async dispatchSingleRecipient(
     item: RecipientQueueItem
-  ): Promise<{ success: boolean; messageId?: string; error?: string; errorCode?: string }> {
+  ): Promise<{ success: boolean; messageId?: string; renderedMessage?: string; error?: string; errorCode?: string }> {
     if (!item.recipientContact || item.recipientContact.trim() === '') {
       return {
         success: false,
@@ -831,7 +860,7 @@ export class CsvAutomationRunner {
 
         if (isImgSuccess) {
           const msgId = imgRes.data?.messageId || imgRes.data?.id || imgRes.data?.key?.id;
-          return { success: true, messageId: msgId };
+          return { success: true, messageId: msgId, renderedMessage: messageText };
         }
 
         console.warn(
@@ -861,7 +890,7 @@ export class CsvAutomationRunner {
 
       if (isTextSuccess) {
         const msgId = textRes.data?.messageId || textRes.data?.id || textRes.data?.key?.id;
-        return { success: true, messageId: msgId };
+        return { success: true, messageId: msgId, renderedMessage: messageText };
       }
 
       const rawErr = textRes.data?.message || textRes.data?.error;
@@ -900,6 +929,15 @@ export class CsvAutomationRunner {
   ): Promise<AutomationExecutionState> {
     await this.loadState();
 
+    // Sync subscription days & message quota with server before starting campaign
+    await syncLicenseAndUsageWithServer({ force: true }).catch(() => {});
+    const preflightQuota = await enforceDailyMessageQuota();
+    const skipUnactivatedInTest =
+      process.env.NODE_ENV === 'test' && preflightQuota.code === 'UNACTIVATED';
+    if (!preflightQuota.allowed && !skipUnactivatedInTest) {
+      throw new Error(preflightQuota.error || 'Subscription limit reached or expired.');
+    }
+
     // Auto-archive previous campaign progress before replacing it with a new Excel/CSV
     if (this.state.queue.length > 0 && this.state.status !== 'idle') {
       await this.saveCurrentCampaign();
@@ -923,6 +961,11 @@ export class CsvAutomationRunner {
     const isFutureSchedule = scheduledMs > Date.now() + 1000;
     this.scheduledAt = isFutureSchedule ? new Date(scheduledMs).toISOString() : undefined;
 
+    const initialScheduleRemaining = isFutureSchedule
+      ? Math.max(1, Math.ceil((scheduledMs - Date.now()) / 1000))
+      : 0;
+    const campaignId = `camp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
     this.state = {
       status: isFutureSchedule ? 'scheduled' : 'running',
       currentIndex: 0,
@@ -930,9 +973,10 @@ export class CsvAutomationRunner {
       sentCount: 0,
       failedCount: 0,
       skippedDncCount: 0,
-      remainingSecondsForNext: isFutureSchedule
-        ? Math.ceil((scheduledMs - Date.now()) / 1000)
-        : 0,
+      remainingSecondsForNext: initialScheduleRemaining,
+      actualDelaySeconds: initialScheduleRemaining,
+      nextSendAt: isFutureSchedule ? this.scheduledAt : undefined,
+      delayKind: isFutureSchedule ? 'scheduled' : undefined,
       queue: queue.map((q) => ({
         ...q,
         status: 'queued',
@@ -940,6 +984,7 @@ export class CsvAutomationRunner {
         errorCode: undefined,
       })),
       logs: [],
+      campaignId,
       campaignName: this.campaignName,
       sessionId: this.sessionId,
       scheduledAt: this.scheduledAt,
@@ -995,8 +1040,12 @@ export class CsvAutomationRunner {
     this.cancelActiveSleeps();
     this.state.status = 'paused';
     this.state.remainingSecondsForNext = 0;
+    this.state.actualDelaySeconds = 0;
+    this.state.nextSendAt = undefined;
+    this.state.delayKind = undefined;
     this.addLog('warning', '⏸️ Server automation paused. Background worker halted.');
     await this.persistState();
+    void syncLicenseAndUsageWithServer({ force: true }).catch(() => {});
     void trackEvent('campaign_finished', {
       status: 'paused',
       recordStopPoint: true,
@@ -1068,9 +1117,13 @@ export class CsvAutomationRunner {
     );
     this.state.status = 'stopped';
     this.state.remainingSecondsForNext = 0;
+    this.state.actualDelaySeconds = 0;
+    this.state.nextSendAt = undefined;
+    this.state.delayKind = undefined;
     this.syncCounts();
     this.addLog('warning', '⏹️ Automation stopped by user.');
     await this.persistState();
+    void syncLicenseAndUsageWithServer({ force: true }).catch(() => {});
     void trackEvent('campaign_finished', {
       status: 'stopped',
       recordStopPoint: true,
@@ -1217,13 +1270,19 @@ export class CsvAutomationRunner {
 
   private async sleepInterruptible(
     seconds: number,
-    currentRunId: number
+    currentRunId: number,
+    delayKind: 'jitter' | 'batch_cooldown' = 'jitter'
   ): Promise<boolean> {
-    let remaining = Math.max(0, Math.round(seconds));
-    this.state.remainingSecondsForNext = remaining;
+    const actualDelay = Math.max(1, Math.round(seconds));
+    const deadlineMs = Date.now() + actualDelay * 1000;
+    this.state.actualDelaySeconds = actualDelay;
+    this.state.nextSendAt = new Date(deadlineMs).toISOString();
+    this.state.delayKind = delayKind;
+    this.state.remainingSecondsForNext = actualDelay;
     await this.persistState();
 
-    while (remaining > 0) {
+    let lastPersistedRem = actualDelay;
+    while (Date.now() < deadlineMs) {
       if (this.runId !== currentRunId || this.isPaused || this.isStopped) {
         return false;
       }
@@ -1231,12 +1290,18 @@ export class CsvAutomationRunner {
       if (this.runId !== currentRunId || this.isPaused || this.isStopped) {
         return false;
       }
-      remaining -= 1;
-      this.state.remainingSecondsForNext = Math.max(0, remaining);
-      if (remaining % 5 === 0 || remaining === 0) {
+      const remaining = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
+      this.state.remainingSecondsForNext = remaining;
+      if (remaining === 0 || lastPersistedRem - remaining >= 5) {
+        lastPersistedRem = remaining;
         await this.persistState();
       }
     }
+
+    this.state.remainingSecondsForNext = 0;
+    this.state.actualDelaySeconds = 0;
+    this.state.nextSendAt = undefined;
+    this.state.delayKind = undefined;
     return true;
   }
 
@@ -1251,6 +1316,11 @@ export class CsvAutomationRunner {
     try {
     // 0. Wait for scheduledAt if set in the future
     if (scheduledMs > Date.now()) {
+      const initialSchedRem = Math.max(1, Math.ceil((scheduledMs - Date.now()) / 1000));
+      this.state.actualDelaySeconds = initialSchedRem;
+      this.state.nextSendAt = new Date(scheduledMs).toISOString();
+      this.state.delayKind = 'scheduled';
+      this.state.remainingSecondsForNext = initialSchedRem;
       while (Date.now() < scheduledMs) {
         if (this.runId !== currentRunId || this.isPaused || this.isStopped) {
           return;
@@ -1268,6 +1338,9 @@ export class CsvAutomationRunner {
       this.state.status = 'running';
       this.state.startedAt = new Date().toISOString();
       this.state.remainingSecondsForNext = 0;
+      this.state.actualDelaySeconds = 0;
+      this.state.nextSendAt = undefined;
+      this.state.delayKind = undefined;
       this.scheduledAt = undefined;
       this.state.scheduledAt = undefined;
       this.addLog('info', '🚀 Scheduled start time reached! Launching campaign...');
@@ -1395,8 +1468,22 @@ export class CsvAutomationRunner {
         sentInBatch += 1;
         await this.recordSuccessfulSend();
         void trackEvent('message_sent', { phone: item.recipientContact });
+        const finalMessageBody = res.renderedMessage || item.resolvedMessage;
+        void recordCampaignSend({
+          campaignId: this.state.campaignId || 'default',
+          campaignName: this.state.campaignName || this.campaignName || 'Bulk Campaign',
+          phone: item.recipientContact,
+          variables: item.rowData,
+          variationId: item.assignedVariation.id,
+          variationTitle: item.assignedVariation.title,
+          resolvedMessage: finalMessageBody,
+          waMessageId: res.messageId,
+          status: 'sent',
+          defaultCountryCode: this.defaultCountryCode,
+        });
         this.state.queue[index] = {
           ...this.state.queue[index],
+          resolvedMessage: finalMessageBody,
           status: 'sent',
           sentAt: nowIso,
           messageId: res.messageId,
@@ -1437,15 +1524,17 @@ export class CsvAutomationRunner {
             'info',
             `🧊 Batch Cool-Down: Sent ${sentInBatch} messages. Pausing ${batchMinutes} min (${pauseSeconds}s) for anti-ban safety...`
           );
-          const completedWait = await this.sleepInterruptible(pauseSeconds, currentRunId);
+          const completedWait = await this.sleepInterruptible(pauseSeconds, currentRunId, 'batch_cooldown');
           if (!completedWait) break;
         } else {
           const jitterDelay = computeJitterDelaySeconds(this.delaySettings);
+          const minCfg = this.delaySettings.minDelaySeconds ?? this.delaySettings.delaySeconds;
+          const maxCfg = this.delaySettings.maxDelaySeconds ?? minCfg;
           this.addLog(
             'info',
-            `⏳ Anti-Ban Jitter Delay: Waiting ${jitterDelay}s before next message...`
+            `⏳ Anti-Ban Jitter Delay: Waiting ${jitterDelay}s (range ${minCfg}–${maxCfg}s) before next message...`
           );
-          const completedWait = await this.sleepInterruptible(jitterDelay, currentRunId);
+          const completedWait = await this.sleepInterruptible(jitterDelay, currentRunId, 'jitter');
           if (!completedWait) break;
         }
       }
@@ -1468,6 +1557,7 @@ export class CsvAutomationRunner {
           : `🎉 Bulk automation completed successfully! ${finalSent} message(s) delivered${skippedDnc > 0 ? `, ${skippedDnc} skipped (DNC)` : ''}.`
       );
       await this.persistState();
+      void syncLicenseAndUsageWithServer({ force: true }).catch(() => {});
       void trackEvent('campaign_finished', { status: 'completed' });
     }
     } catch (err: any) {

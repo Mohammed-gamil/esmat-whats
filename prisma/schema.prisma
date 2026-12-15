@@ -135,6 +135,7 @@ model SystemSetting {
   dailySentCount        Int     @default(0)
   dailySentDate         String  @default("")
   defaultCountryCode    String  @default("20")
+  dncOptOutKeywords     String  @default("stop,unsubscribe,cancel,opt out,remove me,وقف,ايقاف,إيقاف,لا ترسل,ماترسلش,غير مهتم,بلوك,حظر")
 
   // --- Legal Consent & Appearance ---
   termsAcceptedVersion  String    @default("")
@@ -245,4 +246,81 @@ model TelemetryContactHash {
   hash        String   @id
   countryIso  String   @default("UNKNOWN")
   firstSeenAt DateTime @default(now())
+}
+
+/// Persistent Per-Number Lead Outreach Profile
+model OutreachLead {
+  id                 String            @id @default(cuid())
+  phone              String            @unique
+  displayName        String?
+  variablesJson      String            @default("{}")
+  responseStatus     String            @default("no_response") /// "no_response" | "responded"
+  replySpeedClass    String?           /// "fast" | "normal" | "slow"
+  lastReplyDelaySec  Int?
+  lastRepliedAt      DateTime?
+  lastReplyHour      Int?
+  lastSentAt         DateTime?
+  lastCampaignId     String?
+  lastCampaignName   String?
+  lastVariationId    String?
+  lastVariationTitle String?
+  lastMessageBody    String?
+  totalSentCount     Int               @default(0)
+  totalReplyCount    Int               @default(0)
+  isDnc              Boolean           @default(false)
+  dncReason          String?
+  dncSource          String?
+  dncAt              DateTime?
+  logs               CampaignSendLog[]
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  @@index([responseStatus])
+  @@index([replySpeedClass])
+  @@index([lastSentAt])
+  @@index([isDnc])
+  @@index([lastCampaignId])
+}
+
+/// Per-Send Outreach & A/B Variation History
+model CampaignSendLog {
+  id              String       @id @default(cuid())
+  campaignId      String
+  campaignName    String
+  leadId          String
+  lead            OutreachLead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  phone           String
+  variationId     String
+  variationTitle  String
+  resolvedMessage String
+  variablesJson   String       @default("{}")
+  waMessageId     String?
+  status          String       @default("sent") /// "sent" | "failed"
+  sentAt          DateTime     @default(now())
+  repliedAt       DateTime?
+  replyDelaySec   Int?
+  replyHour       Int?
+  replySnippet    String?
+
+  @@index([campaignId])
+  @@index([phone, sentAt])
+  @@index([variationId])
+  @@index([replyHour])
+}
+
+/// Server-Synced Subscription & Daily Quota State
+model UsageSyncState {
+  id                  String    @id @default("default")
+  quotaDate           String    @default("")
+  serverDailyUsed     Int       @default(0)
+  serverDailyLimit    Int       @default(500)
+  serverTotalUsed     Int       @default(0)
+  pendingUsageDelta   Int       @default(0)
+  pendingBatchId      String    @default("")
+  serverExpiresAt     DateTime?
+  serverDaysRemaining Int       @default(0)
+  serverTimeMs        BigInt    @default(0)
+  lastSyncedAt        DateTime?
+  hardStopReason      String?
+  updatedAt           DateTime  @updatedAt
 }

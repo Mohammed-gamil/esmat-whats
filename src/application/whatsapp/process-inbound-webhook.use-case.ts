@@ -16,6 +16,7 @@ import { coalesceInboundMessage, isRecentlyAiSent, markAiSent } from "@/services
 import { getLocalLicenseStatus } from "@/lib/license/license-verifier";
 import { enforceDailyMessageQuota, enforceFeatureEntitlement, incrementDailySentCount } from "@/lib/license/entitlements";
 import { isDnc } from "@/lib/dnc-store";
+import { checkAndApplyAutoDnc, recordInboundLeadReply } from "@/lib/lead-profile-store";
 import { trackContactReach, trackEvent } from "@/lib/telemetry";
 
 async function findOutreachByPhone(phoneOrJid: string, digits: string) {
@@ -270,8 +271,27 @@ export class ProcessInboundWebhookUseCase {
     });
 
     const settings = await prisma.whatsAppSetting.findUnique({ where: { id: "default" } });
+    const cc = sysSettings?.defaultCountryCode || "20";
 
-    if (await isDnc(digits, sysSettings?.defaultCountryCode || "20")) {
+    // Record reply speed, reply hour, and variation attribution on persistent Lead Profile
+    await recordInboundLeadReply({
+      phone: digits,
+      replyBody: body,
+      defaultCountryCode: cc,
+    });
+
+    // Check configurable opt-out keywords for Auto-DNC protection
+    const autoDnc = await checkAndApplyAutoDnc({
+      phone: digits,
+      replyBody: body,
+      defaultCountryCode: cc,
+    });
+    if (autoDnc.matched) {
+      console.log(`[webhook] Auto-DNC keyword "${autoDnc.keyword}" matched for ${digits} — blacklisted & AI skipped.`);
+      return { success: true, status: "auto_dnc_opt_out", outreachId: outreach.id };
+    }
+
+    if (await isDnc(digits, cc)) {
       console.log(`[webhook] Contact ${digits} is on DNC blacklist — AI auto-reply skipped.`);
       return { success: true, status: "dnc_blocked", outreachId: outreach.id };
     }

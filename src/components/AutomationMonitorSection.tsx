@@ -74,6 +74,15 @@ export function AutomationMonitorSection({
   const [serverSynced, setServerSynced] = useState<boolean>(false);
   const [savedCampaigns, setSavedCampaigns] = useState<SavedCampaignSummary[]>([]);
   const [showSavedCampaigns, setShowSavedCampaigns] = useState<boolean>(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [variationStats, setVariationStats] = useState<Array<{
+    variationId: string;
+    variationTitle: string;
+    sentCount: number;
+    repliedCount: number;
+    replyRatePct: number;
+  }>>([]);
+  const [bestTimeLabel, setBestTimeLabel] = useState<string | null>(null);
 
   const terminalContainerRef = useRef<HTMLDivElement>(null);
   const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -171,6 +180,45 @@ export function AutomationMonitorSection({
       if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
     };
   }, [executionState.status]);
+
+  // Fetch variation A/B reply stats & Best Time to Send insights
+  useEffect(() => {
+    let active = true;
+    const fetchInsights = async () => {
+      try {
+        const q = executionState.campaignId
+          ? `?campaignId=${encodeURIComponent(executionState.campaignId)}`
+          : '';
+        const res = await fetch(`/api/whatsapp/insights${q}`, { cache: 'no-store' });
+        const data = await res.json().catch(() => ({}));
+        if (!active || !res.ok || !data.success) return;
+        if (Array.isArray(data.variationStats?.variations)) {
+          setVariationStats(data.variationStats.variations);
+        }
+        if (data.bestTimeToSend?.hasEnoughData && data.bestTimeToSend?.peakWindowLabel) {
+          setBestTimeLabel(data.bestTimeToSend.peakWindowLabel);
+        }
+      } catch {
+        // non-fatal insights load failure
+      }
+    };
+    void fetchInsights();
+    return () => {
+      active = false;
+    };
+  }, [executionState.campaignId, executionState.sentCount, executionState.status]);
+
+  // Smooth 500ms client countdown ticker synced to server nextSendAt deadline
+  useEffect(() => {
+    if (executionState.status !== 'running' && executionState.status !== 'scheduled') {
+      return;
+    }
+    setNowMs(Date.now());
+    const id = setInterval(() => {
+      setNowMs(Date.now());
+    }, 500);
+    return () => clearInterval(id);
+  }, [executionState.status, executionState.nextSendAt]);
 
   // Keep newest log visible at top (CsvAutomationRunner prepends newest logs at index 0)
   const latestLogId = executionState.logs[0]?.id;
@@ -549,7 +597,24 @@ export function AutomationMonitorSection({
 
   const minDelaySec = getMinDelaySeconds();
   const maxDelaySec = getMaxDelaySeconds();
-  const currentDelaySec = minDelaySec;
+  const nextDeadlineMs = executionState.nextSendAt
+    ? Date.parse(executionState.nextSendAt)
+    : executionState.status === 'scheduled' && executionState.scheduledAt
+    ? Date.parse(executionState.scheduledAt)
+    : NaN;
+  const isActiveCountdown =
+    (executionState.status === 'running' || executionState.status === 'scheduled') &&
+    ((!isNaN(nextDeadlineMs) && nextDeadlineMs > nowMs) || executionState.remainingSecondsForNext > 0);
+  const liveRemainingSec = isActiveCountdown
+    ? !isNaN(nextDeadlineMs)
+      ? Math.max(0, Math.ceil((nextDeadlineMs - nowMs) / 1000))
+      : Math.max(0, executionState.remainingSecondsForNext)
+    : 0;
+  const actualDelaySec = executionState.actualDelaySeconds || 0;
+  const delayProgressPct =
+    isActiveCountdown && actualDelaySec > 0
+      ? Math.min(100, Math.max(0, Math.round(((actualDelaySec - liveRemainingSec) / actualDelaySec) * 100)))
+      : 0;
 
   return (
     <div className="wa-card p-6 md:p-7 space-y-6">
@@ -788,37 +853,98 @@ export function AutomationMonitorSection({
         </div>
 
         {/* Pacing Delay Countdown Display */}
-        <div className="p-4 wa-card-soft flex items-center justify-between col-span-1 md:col-span-2">
-          <div>
-            <span className="text-xs font-semibold text-[var(--wa-ink)] flex items-center gap-1.5">
-              <Clock className="w-4 h-4 text-[#008069]" />
-              <span>Inter-message countdown</span>
-            </span>
-            <p className="text-xs text-[var(--wa-ink-muted)] mt-0.5">
-              {executionState.status === 'scheduled' && executionState.scheduledAt
-                ? `Scheduled for ${new Date(executionState.scheduledAt).toLocaleTimeString()}...`
-                : executionState.status === 'running' && executionState.remainingSecondsForNext > 0
-                ? 'Randomized anti-ban wait active...'
-                : executionState.status === 'running'
-                ? 'Dispatching message...'
-                : executionState.status === 'paused'
-                ? 'Paused'
-                : 'Ready to start'}
-            </p>
-          </div>
+        <div className="p-4 wa-card-soft flex flex-col justify-between gap-2 col-span-1 md:col-span-2">
+          <div className="flex items-center justify-between">
+            <div>
+              <span className="text-xs font-semibold text-[var(--wa-ink)] flex items-center gap-1.5">
+                <Clock className="w-4 h-4 text-[#008069]" />
+                <span>Inter-message countdown</span>
+              </span>
+              <p className="text-xs text-[var(--wa-ink-muted)] mt-0.5">
+                {executionState.status === 'scheduled' && executionState.scheduledAt
+                  ? `Scheduled for ${new Date(executionState.scheduledAt).toLocaleTimeString()}...`
+                  : executionState.status === 'running' && liveRemainingSec > 0
+                  ? executionState.delayKind === 'batch_cooldown'
+                    ? `Batch cool-down active (${formatSeconds(actualDelaySec || liveRemainingSec)} pause)...`
+                    : `Randomized jitter wait (${formatSeconds(actualDelaySec || liveRemainingSec)} selected)...`
+                  : executionState.status === 'running'
+                  ? 'Dispatching message...'
+                  : executionState.status === 'paused'
+                  ? 'Paused'
+                  : 'Ready to start'}
+              </p>
+            </div>
 
-          <div className="text-right">
-            <span className="text-2xl font-normal font-mono text-[var(--wa-ink)]">
-              {executionState.remainingSecondsForNext > 0
-                ? formatSeconds(executionState.remainingSecondsForNext)
-                : `${currentDelaySec}s`}
-            </span>
-            <span className="block text-[11px] text-[var(--wa-ink-muted)]">
-              Jitter: {minDelaySec === maxDelaySec ? formatSeconds(minDelaySec) : `${minDelaySec}s–${maxDelaySec}s`}
-            </span>
+            <div className="text-right">
+              <span className="text-2xl font-normal font-mono text-[var(--wa-ink)]">
+                {liveRemainingSec > 0
+                  ? formatSeconds(liveRemainingSec)
+                  : executionState.status === 'running'
+                  ? 'Sending...'
+                  : minDelaySec === maxDelaySec
+                  ? formatSeconds(minDelaySec)
+                  : `${minDelaySec}–${maxDelaySec}s`}
+              </span>
+              <span className="block text-[11px] text-[var(--wa-ink-muted)]">
+                {actualDelaySec > 0 && liveRemainingSec > 0
+                  ? `Actual wait: ${formatSeconds(actualDelaySec)} • Range: ${minDelaySec}–${maxDelaySec}s`
+                  : `Jitter: ${minDelaySec === maxDelaySec ? formatSeconds(minDelaySec) : `${minDelaySec}s–${maxDelaySec}s`}`}
+              </span>
+            </div>
           </div>
+          {isActiveCountdown && actualDelaySec > 0 && (
+            <div className="w-full h-1.5 bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] rounded-full overflow-hidden">
+              <div
+                className="h-full bg-[#00a884] rounded-full transition-all duration-300"
+                style={{ width: `${delayProgressPct}%` }}
+              />
+            </div>
+          )}
         </div>
       </div>
+
+      {/* A/B Variation Reply Tracker & Best Time to Send Insights */}
+      {(variationStats.length > 0 || bestTimeLabel) && (
+        <div className="p-4 wa-card-soft space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-xs font-semibold text-[var(--wa-ink)] flex items-center gap-1.5">
+              <Activity className="w-3.5 h-3.5 text-[#008069]" />
+              <span>Variation A/B Reply Tracker</span>
+            </span>
+            {bestTimeLabel && (
+              <span className="px-2.5 py-0.5 rounded-full wa-alert-mint text-[11px] font-medium inline-flex items-center gap-1">
+                <Clock className="w-3 h-3 text-[#008069]" />
+                <span>Best time to send: <strong>{bestTimeLabel}</strong></span>
+              </span>
+            )}
+          </div>
+          {variationStats.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              {(() => {
+                const topRate = Math.max(...variationStats.map((v) => v.replyRatePct));
+                return variationStats.map((v) => {
+                  const isTop = v.repliedCount > 0 && v.replyRatePct === topRate;
+                  return (
+                    <div
+                      key={v.variationId}
+                      className={`px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                        isTop
+                          ? 'wa-alert-mint'
+                          : 'bg-[var(--wa-panel)] border-[var(--wa-border-strong)] text-[var(--wa-ink)]'
+                      }`}
+                    >
+                      <span className="truncate font-medium">{v.variationTitle}</span>
+                      <span className="font-mono font-semibold shrink-0">
+                        {v.replyRatePct}% ({v.repliedCount}/{v.sentCount})
+                      </span>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Recipient Queue Table & Terminal Log 2-Column Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

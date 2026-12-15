@@ -6,7 +6,7 @@ import {
   getLocalLicenseStatus,
   refreshLicenseOnline,
 } from '@/lib/license/license-verifier';
-import { getDailyUsageSnapshot } from '@/lib/license/entitlements';
+import { getDailyUsageSnapshot, syncLicenseAndUsageWithServer } from '@/lib/license/entitlements';
 import { TERMS_VERSION } from '@/lib/terms';
 
 export const dynamic = 'force-dynamic';
@@ -27,10 +27,16 @@ async function getSettingMeta() {
   }
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const forceSync = req?.nextUrl?.searchParams?.get('sync') === '1';
   let status = getLocalLicenseStatus();
   if (!status.valid && status.code === 'LEASE_EXPIRED') {
     status = await refreshLicenseOnline();
+  } else if (status.valid) {
+    const syncRes = await syncLicenseAndUsageWithServer({ force: forceSync });
+    if (syncRes.synced) {
+      status = syncRes.status;
+    }
   }
   const [usage, meta] = await Promise.all([getDailyUsageSnapshot(), getSettingMeta()]);
   const needsTermsAcceptance = Boolean(status.valid && meta.termsAcceptedVersion !== TERMS_VERSION);
@@ -38,6 +44,7 @@ export async function GET() {
   return NextResponse.json({
     success: status.valid,
     ...status,
+    daysRemaining: usage.daysRemaining ?? status.daysRemaining ?? 0,
     usage,
     termsAcceptedVersion: meta.termsAcceptedVersion,
     termsAcceptedAt: meta.termsAcceptedAt,
@@ -76,6 +83,7 @@ export async function POST(req: NextRequest) {
           update: { termsAcceptedVersion: TERMS_VERSION, termsAcceptedAt: new Date() },
           create: { id: 'default', termsAcceptedVersion: TERMS_VERSION, termsAcceptedAt: new Date() },
         });
+        await syncLicenseAndUsageWithServer({ force: true });
       }
 
       const [usage, meta] = await Promise.all([getDailyUsageSnapshot(), getSettingMeta()]);
@@ -124,12 +132,14 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'refresh') {
-      const status = await refreshLicenseOnline();
+      const syncRes = await syncLicenseAndUsageWithServer({ force: true });
+      let status = syncRes.synced ? syncRes.status : await refreshLicenseOnline();
       const [usage, meta] = await Promise.all([getDailyUsageSnapshot(), getSettingMeta()]);
       return NextResponse.json(
         {
           success: status.valid,
           ...status,
+          daysRemaining: usage.daysRemaining ?? status.daysRemaining ?? 0,
           usage,
           ...meta,
           requiredTermsVersion: TERMS_VERSION,

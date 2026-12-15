@@ -11,8 +11,10 @@ import {
   Moon,
   ShieldCheck,
   MessageCircle,
+  BookUser,
 } from 'lucide-react';
 import { CsvAutomationAgent } from '@/components/CsvAutomationAgent';
+import { MyLeadsPanel } from '@/components/MyLeadsPanel';
 import { WhatsAppAgentTab } from '@/components/WhatsAppAgentTab';
 import { AiAutoReplySettings } from '@/components/AiAutoReplySettings';
 import { GroupSuiteManager } from '@/components/groups/GroupSuiteManager';
@@ -21,8 +23,9 @@ import { LicenseGate, ClientLicenseStatus } from '@/components/LicenseGate';
 import { LicenseBadge } from '@/components/LicenseBadge';
 import { TermsModal } from '@/components/TermsModal';
 import { UpdateBanner } from '@/components/UpdateBanner';
+import { CsvParseResult } from '@/types/automation';
 
-type WorkspaceTab = 'automation' | 'inbox' | 'ai-reply' | 'groups' | 'sessions';
+type WorkspaceTab = 'automation' | 'leads' | 'inbox' | 'ai-reply' | 'groups' | 'sessions';
 
 const NAV_ITEMS: Array<{
   id: WorkspaceTab;
@@ -35,6 +38,12 @@ const NAV_ITEMS: Array<{
     label: 'Bulk Sender',
     subtitle: 'Excel & CSV Personalized Campaigns',
     icon: Send,
+  },
+  {
+    id: 'leads',
+    label: 'My Leads',
+    subtitle: 'Outreach Profiles, Follow-ups & DNC',
+    icon: BookUser,
   },
   {
     id: 'inbox',
@@ -70,8 +79,15 @@ function WorkspaceShell({
   refreshLic: () => Promise<void>;
 }) {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('automation');
+  const [followUpDraft, setFollowUpDraft] = useState<CsvParseResult | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [termsOpen, setTermsOpen] = useState(false);
+  const [gatewayHealth, setGatewayHealth] = useState<{
+    status: 'connected' | 'reconnecting' | 'disconnected';
+    connectedSessions: number;
+    totalSessions: number;
+    lastError?: string | null;
+  }>({ status: 'reconnecting', connectedSessions: 0, totalSessions: 0 });
 
   useEffect(() => {
     try {
@@ -92,6 +108,35 @@ function WorkspaceShell({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ event: 'app_launch' }),
     }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const pollHealth = async () => {
+      try {
+        const res = await fetch('/api/whatsapp/health', { cache: 'no-store' });
+        const data = await res.json().catch(() => null);
+        if (!active || !data) return;
+        if (data.status === 'connected' || data.status === 'reconnecting' || data.status === 'disconnected') {
+          setGatewayHealth({
+            status: data.status,
+            connectedSessions: Number(data.connectedSessions || 0),
+            totalSessions: Number(data.totalSessions || 0),
+            lastError: data.lastError || null,
+          });
+        }
+      } catch {
+        if (active) {
+          setGatewayHealth((prev) => ({ ...prev, status: 'disconnected' }));
+        }
+      }
+    };
+    void pollHealth();
+    const timer = setInterval(() => void pollHealth(), 15_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
   }, []);
 
   const handleSelectTab = useCallback((tab: WorkspaceTab) => {
@@ -198,6 +243,42 @@ function WorkspaceShell({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleSelectTab('sessions')}
+              title={
+                gatewayHealth.status === 'connected'
+                  ? `WhatsApp Server Connected (${gatewayHealth.connectedSessions}/${gatewayHealth.totalSessions} session(s) active)`
+                  : gatewayHealth.status === 'reconnecting'
+                  ? `WhatsApp Server Reconnecting... ${gatewayHealth.lastError ? `(${gatewayHealth.lastError})` : ''}`
+                  : `WhatsApp Server Disconnected ${gatewayHealth.lastError ? `(${gatewayHealth.lastError})` : ''}`
+              }
+              className={`px-3 py-1 rounded-full text-xs font-medium border flex items-center gap-1.5 cursor-pointer transition-colors ${
+                gatewayHealth.status === 'connected'
+                  ? 'wa-alert-mint'
+                  : gatewayHealth.status === 'reconnecting'
+                  ? 'wa-alert-warn'
+                  : 'bg-[#FEF2F2] text-[#991B1B] border-[#FCA5A5] dark:bg-[#450A0A] dark:text-[#FCA5A5] dark:border-[#991B1B]'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  gatewayHealth.status === 'connected'
+                    ? 'bg-[#25D366]'
+                    : gatewayHealth.status === 'reconnecting'
+                    ? 'bg-amber-500 animate-pulse'
+                    : 'bg-[#DC2626]'
+                }`}
+              />
+              <span>
+                {gatewayHealth.status === 'connected'
+                  ? 'Connected'
+                  : gatewayHealth.status === 'reconnecting'
+                  ? 'Reconnecting'
+                  : 'Disconnected'}
+              </span>
+            </button>
+
             <div className="hidden md:flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] text-xs text-[var(--wa-ink-muted)]">
               <span>
                 Daily Quota:{' '}
@@ -238,7 +319,20 @@ function WorkspaceShell({
         {/* Workspace Scroll Container */}
         <main className="flex-1 overflow-y-auto p-5 md:p-7 bg-[var(--wa-cream)]">
           <div className="max-w-7xl mx-auto">
-            {activeTab === 'automation' && <CsvAutomationAgent />}
+            {activeTab === 'automation' && (
+              <CsvAutomationAgent
+                initialFollowUpDraft={followUpDraft}
+                onClearFollowUpDraft={() => setFollowUpDraft(null)}
+              />
+            )}
+            {activeTab === 'leads' && (
+              <MyLeadsPanel
+                onCreateFollowUpCampaign={(draft) => {
+                  setFollowUpDraft(draft);
+                  handleSelectTab('automation');
+                }}
+              />
+            )}
             {activeTab === 'inbox' && <WhatsAppAgentTab />}
             {activeTab === 'ai-reply' && <AiAutoReplySettings />}
             {activeTab === 'groups' && (

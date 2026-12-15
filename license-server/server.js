@@ -995,20 +995,26 @@ async function handleRequest(req, res) {
         if (!check.ok) {
           return sendJson(res, check.status, { success: false, code: check.code, error: check.error }, req);
         }
-        const leaseToken = signLease(check.record, hwid, PRIVATE_KEY_PEM);
+        const serverNow = Date.now();
+        const entitlements = resolveEntitlements(check.record);
+        const usage = store.computeUsageSnapshot(check.record, entitlements, serverNow);
+        const daysRemaining = computeDaysRemaining(check.record.expiresAt);
+        const leaseToken = signLease(check.record, hwid, PRIVATE_KEY_PEM, serverNow);
         const update = await store.getReleases();
         return sendJson(res, 200, {
           success: true,
           leaseToken,
-          serverTime: Date.now(),
+          serverTime: serverNow,
+          daysRemaining,
+          usage,
           update,
           license: {
             plan: check.record.plan,
             customerName: check.record.customerName,
             expiresAt: check.record.expiresAt,
-            daysRemaining: computeDaysRemaining(check.record.expiresAt),
+            daysRemaining,
             maxSeats: check.record.maxSeats,
-            entitlements: resolveEntitlements(check.record),
+            entitlements,
             termsVersionAccepted: check.record.termsVersionAccepted || '',
           },
         }, req);
@@ -1023,23 +1029,94 @@ async function handleRequest(req, res) {
         if (!check.ok) {
           return sendJson(res, check.status, { success: false, code: check.code, error: check.error }, req);
         }
-        const leaseToken = signLease(check.record, hwid, PRIVATE_KEY_PEM);
+        const serverNow = Date.now();
+        const entitlements = resolveEntitlements(check.record);
+        const usage = store.computeUsageSnapshot(check.record, entitlements, serverNow);
+        const daysRemaining = computeDaysRemaining(check.record.expiresAt);
+        const leaseToken = signLease(check.record, hwid, PRIVATE_KEY_PEM, serverNow);
         const update = await store.getReleases();
         return sendJson(res, 200, {
           success: true,
           leaseToken,
-          serverTime: Date.now(),
+          serverTime: serverNow,
+          daysRemaining,
+          usage,
           update,
           license: {
             plan: check.record.plan,
             customerName: check.record.customerName,
             expiresAt: check.record.expiresAt,
-            daysRemaining: computeDaysRemaining(check.record.expiresAt),
+            daysRemaining,
             maxSeats: check.record.maxSeats,
-            entitlements: resolveEntitlements(check.record),
+            entitlements,
             termsVersionAccepted: check.record.termsVersionAccepted || '',
           },
         }, req);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/license/sync') {
+        const record = await store.get(licenseKey);
+        const check = await validateLicenseRecord(record, hwid, {
+          bindIfAvailable: false,
+          appVersion: String(body.appVersion || '').slice(0, 32),
+        });
+        const serverNow = Date.now();
+        if (!check.ok) {
+          return sendJson(
+            res,
+            check.status,
+            {
+              success: false,
+              code: check.code,
+              error: check.error,
+              serverTime: serverNow,
+              daysRemaining: 0,
+              hardStopReason: check.code,
+            },
+            req
+          );
+        }
+
+        const entitlements = resolveEntitlements(check.record);
+        const usageDelta = Math.max(0, Math.min(100_000, Math.floor(Number(body.usageDelta) || 0)));
+        const batchId = String(body.batchId || '').trim().slice(0, 128);
+
+        let activeRecord = check.record;
+        let usage = store.computeUsageSnapshot(activeRecord, entitlements, serverNow);
+        if (usageDelta > 0) {
+          const recorded = await store.recordUsage(licenseKey, usageDelta, batchId, entitlements, serverNow);
+          if (recorded) {
+            activeRecord = recorded.record;
+            usage = recorded.usage;
+          }
+        }
+
+        const daysRemaining = computeDaysRemaining(activeRecord.expiresAt);
+        const hardStopReason =
+          daysRemaining <= 0
+            ? 'EXPIRED'
+            : usage.remainingToday <= 0
+            ? 'DAILY_LIMIT_REACHED'
+            : null;
+        const leaseToken = signLease(activeRecord, hwid, PRIVATE_KEY_PEM, serverNow);
+
+        return sendJson(
+          res,
+          200,
+          {
+            success: true,
+            code: 'OK',
+            leaseToken,
+            serverTime: serverNow,
+            expiresAt: activeRecord.expiresAt,
+            daysRemaining,
+            plan: activeRecord.plan,
+            entitlements,
+            usage,
+            hardStopReason,
+          },
+          req
+        );
       }
 
       if (req.method === 'POST' && pathname === '/api/license/deactivate') {

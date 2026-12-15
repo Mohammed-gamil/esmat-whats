@@ -87,6 +87,7 @@ export function MessageBuilderSection({
   const [activeVariationIndex, setActiveVariationIndex] = useState(0);
   const [previewRowIndex, setPreviewRowIndex] = useState(0);
   const [spinSeed, setSpinSeed] = useState(0);
+  const [selectedText, setSelectedText] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const csvHeaders = parseResult?.headers || [];
@@ -160,6 +161,54 @@ export function MessageBuilderSection({
 
   const insertVariableAtCursor = (varName: string) => {
     insertSnippetAtCursor(`{{${varName}}}`);
+  };
+
+  const syncSelection = () => {
+    const textarea = textareaRef.current;
+    if (!textarea) {
+      setSelectedText('');
+      return;
+    }
+    const start = textarea.selectionStart ?? 0;
+    const end = textarea.selectionEnd ?? 0;
+    if (end > start) {
+      setSelectedText((currentVariation?.content || '').slice(start, end));
+    } else {
+      setSelectedText('');
+    }
+  };
+
+  const wrapSelectionInSpintax = () => {
+    const textarea = textareaRef.current;
+    const currentText = currentVariation?.content || '';
+    if (!textarea) {
+      insertSnippetAtCursor('{Option 1|Option 2}');
+      return;
+    }
+
+    const start = textarea.selectionStart ?? 0;
+    const end = textarea.selectionEnd ?? 0;
+    const rawSelected = currentText.slice(start, end);
+    const core = rawSelected.trim();
+
+    if (end > start && core.length > 0) {
+      const leading = rawSelected.match(/^\s*/)?.[0] || '';
+      const trailing = rawSelected.match(/\s*$/)?.[0] || '';
+      const wrapped = `${leading}{${core}|}${trailing}`;
+      const newText = currentText.slice(0, start) + wrapped + currentText.slice(end);
+      const caretPos = start + leading.length + 1 + core.length + 1;
+
+      handleTextareaChange(newText);
+      setSelectedText('');
+
+      setTimeout(() => {
+        textarea.focus();
+        textarea.setSelectionRange(caretPos, caretPos);
+      }, 20);
+      return;
+    }
+
+    insertSnippetAtCursor('{Option 1|Option 2}');
   };
 
   const handleImageUrlChange = (url: string) => {
@@ -262,7 +311,10 @@ export function MessageBuilderSection({
           return (
             <div
               key={varObj.id}
-              onClick={() => setActiveVariationIndex(idx)}
+              onClick={() => {
+                setActiveVariationIndex(idx);
+                setSelectedText('');
+              }}
               className={`px-4 py-2 rounded-full text-xs font-medium cursor-pointer border transition-colors flex items-center gap-2 whitespace-nowrap ${
                 isActive
                   ? 'bg-[#25D366] text-[#111B21] border-[#111B21] font-semibold'
@@ -289,19 +341,43 @@ export function MessageBuilderSection({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Left Column: Textarea & Variable Inserter */}
         <div className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <label className="text-xs font-semibold text-[var(--wa-ink)]">
               Message content ({currentVariation?.title})
             </label>
-            <span className="text-[11px] text-[var(--wa-ink-muted)] font-mono">
-              {currentVariation?.content.length || 0} characters
-            </span>
+            <div className="flex items-center gap-2">
+              {selectedText.trim().length > 0 && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={wrapSelectionInSpintax}
+                  className="px-2.5 py-0.5 rounded-full bg-[#25D366] text-[#111B21] border border-[#111B21] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  title="Wrap selected text in Spintax so you can add alternatives"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>
+                    Wrap in Spintax &#123;
+                    {selectedText.trim().length > 18
+                      ? `${selectedText.trim().slice(0, 18)}…`
+                      : selectedText.trim()}
+                    |&#125;
+                  </span>
+                </button>
+              )}
+              <span className="text-[11px] text-[var(--wa-ink-muted)] font-mono">
+                {currentVariation?.content.length || 0} characters
+              </span>
+            </div>
           </div>
 
           <textarea
             ref={textareaRef}
             value={currentVariation?.content || ''}
             onChange={(e) => handleTextareaChange(e.target.value)}
+            onSelect={syncSelection}
+            onKeyUp={syncSelection}
+            onMouseUp={syncSelection}
+            onBlur={() => setSelectedText('')}
             rows={7}
             placeholder="Type your WhatsApp message here... Use {{name}}, {{result}}, {{phone}} to insert dynamic variables."
             className="w-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] rounded-2xl p-4 text-xs font-sans text-[var(--wa-ink)] placeholder:text-[var(--wa-ink-muted)] focus:outline-none focus:border-[#008069] leading-relaxed resize-none"
@@ -361,10 +437,26 @@ export function MessageBuilderSection({
               ))}
               <button
                 type="button"
-                onClick={() => insertSnippetAtCursor('{Option 1|Option 2}')}
-                className="px-3 py-1 rounded-full wa-pill-secondary text-xs font-mono cursor-pointer"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={wrapSelectionInSpintax}
+                className={`px-3 py-1 rounded-full text-xs font-mono cursor-pointer transition-colors ${
+                  selectedText.trim().length > 0
+                    ? 'bg-[#25D366] text-[#111B21] border border-[#111B21] font-semibold'
+                    : 'wa-pill-secondary'
+                }`}
+                title={
+                  selectedText.trim().length > 0
+                    ? 'Wrap selected text in Spintax and place cursor after |'
+                    : 'Insert {Option 1|Option 2} or select text first to wrap it'
+                }
               >
-                + &#123;A|B&#125;
+                {selectedText.trim().length > 0
+                  ? `+ {${
+                      selectedText.trim().length > 16
+                        ? `${selectedText.trim().slice(0, 16)}…`
+                        : selectedText.trim()
+                    }|}`
+                  : '+ {A|B}'}
               </button>
             </div>
           </div>

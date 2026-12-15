@@ -44,11 +44,16 @@ function generateLicenseKey() {
  * Signs a 24h HWID-bound lease token (including dynamic entitlements) using Ed25519.
  * Token format: `<base64url(payloadJson)>.<base64url(ed25519Signature)>`
  */
-function signLease(licenseRecord, hwid, privateKeyPem) {
-  const now = Date.now();
+function signLease(licenseRecord, hwid, privateKeyPem, nowMs = Date.now()) {
+  const now = nowMs;
   const licenseExpiresAt = new Date(licenseRecord.expiresAt).getTime();
   const leaseExp = Math.min(now + LEASE_DURATION_MS, licenseExpiresAt);
   const entitlements = resolveEntitlements(licenseRecord);
+  const daysRemaining = Math.max(0, Math.ceil((licenseExpiresAt - now) / 86_400_000));
+  const today = new Date(now).toISOString().slice(0, 10);
+  const rawUsage = licenseRecord?.usage && typeof licenseRecord.usage === 'object' ? licenseRecord.usage : {};
+  const dailyUsed = rawUsage.quotaDate === today ? Math.max(0, Math.floor(Number(rawUsage.dailyUsed) || 0)) : 0;
+  const totalUsed = Math.max(0, Math.floor(Number(rawUsage.totalUsed) || 0));
 
   const payload = {
     v: 2,
@@ -58,6 +63,14 @@ function signLease(licenseRecord, hwid, privateKeyPem) {
     customerName: licenseRecord.customerName || 'Customer',
     maxSeats: licenseRecord.maxSeats || 1,
     entitlements,
+    daysRemaining,
+    usage: {
+      quotaDate: today,
+      dailyUsed,
+      maxMessagesPerDay: entitlements.maxMessagesPerDay,
+      remainingToday: Math.max(0, entitlements.maxMessagesPerDay - dailyUsed),
+      totalUsed,
+    },
     iat: now,
     exp: leaseExp,
     licenseExpiresAt,

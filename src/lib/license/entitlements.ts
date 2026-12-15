@@ -1,8 +1,11 @@
+import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import {
   DEFAULT_ENTITLEMENTS,
   getLocalLicenseStatus,
   LicenseEntitlements,
+  LicenseStatus,
+  syncLicenseOnlineWithUsage,
 } from '@/lib/license/license-verifier';
 import { trackEvent } from '@/lib/telemetry';
 
@@ -12,6 +15,7 @@ export interface EffectiveEntitlementsResult {
   plan?: string;
   isMaster: boolean;
   serverUrl: string;
+  daysRemaining?: number;
   entitlements: LicenseEntitlements;
 }
 
@@ -22,7 +26,16 @@ export interface DailyUsageSnapshot {
   maxSessions: number;
   allowAiAutoReply: boolean;
   allowGroupSuite: boolean;
+  daysRemaining: number;
+  serverTotalUsed: number;
+  pendingUsageDelta: number;
+  lastSyncedAt: string | null;
+  hardStopReason: string | null;
 }
+
+const SYNC_COOLDOWN_MS = 30_000;
+let lastSyncAttemptAt = 0;
+let inFlightSync: Promise<{ synced: boolean; offline: boolean; status: LicenseStatus }> | null = null;
 
 export function getEffectiveEntitlements(): EffectiveEntitlementsResult {
   const status = getLocalLicenseStatus();
@@ -32,59 +45,240 @@ export function getEffectiveEntitlements(): EffectiveEntitlementsResult {
     plan: status.plan,
     isMaster: Boolean(status.isMaster),
     serverUrl: status.serverUrl,
+    daysRemaining: status.daysRemaining,
     entitlements: status.entitlements || { ...DEFAULT_ENTITLEMENTS },
   };
 }
 
-export async function getDailyUsageSnapshot(): Promise<DailyUsageSnapshot> {
-  const { entitlements } = getEffectiveEntitlements();
-  const today = new Date().toISOString().slice(0, 10);
+/**
+ * Syncs subscription state, remaining days, and batched usage_delta with the license server.
+ */
+export async function syncLicenseAndUsageWithServer(options?: {
+  force?: boolean;
+}): Promise<{ synced: boolean; offline: boolean; status: LicenseStatus }> {
+  const force = Boolean(options?.force);
 
-  let dailySent = 0;
-  try {
-    const setting = await prisma.systemSetting.findUnique({
-      where: { id: 'default' },
-      select: { dailySentCount: true, dailySentDate: true },
-    });
-    if (setting && setting.dailySentDate === today) {
-      dailySent = Math.max(0, setting.dailySentCount || 0);
+  let syncRow = await Promise.resolve()
+    .then(() => prisma.usageSyncState?.findUnique({ where: { id: 'default' } }))
+    .catch(() => null);
+
+  const pendingDelta = Math.max(0, syncRow?.pendingUsageDelta || 0);
+  if (!force && pendingDelta === 0 && Date.now() - lastSyncAttemptAt < SYNC_COOLDOWN_MS) {
+    return { synced: false, offline: false, status: getLocalLicenseStatus() };
+  }
+
+  if (inFlightSync) {
+    return inFlightSync;
+  }
+
+  inFlightSync = (async () => {
+    lastSyncAttemptAt = Date.now();
+    try {
+      syncRow = await Promise.resolve()
+        .then(() => prisma.usageSyncState?.findUnique({ where: { id: 'default' } }))
+        .catch(() => null);
+
+      const deltaToSend = Math.max(0, syncRow?.pendingUsageDelta || 0);
+      let batchId = syncRow?.pendingBatchId || '';
+      if (deltaToSend > 0 && !batchId) {
+        batchId = crypto.randomUUID();
+        await prisma.usageSyncState
+          .upsert({
+            where: { id: 'default' },
+            update: { pendingBatchId: batchId },
+            create: { id: 'default', pendingUsageDelta: deltaToSend, pendingBatchId: batchId },
+          })
+          .catch(() => {});
+      }
+
+      const res = await syncLicenseOnlineWithUsage(deltaToSend, batchId);
+
+      if (res.synced && !res.offline) {
+        const quotaDate = res.usage?.quotaDate || new Date(res.serverTimeMs).toISOString().slice(0, 10);
+        const serverDailyUsed = res.usage?.dailyUsed ?? 0;
+        const serverDailyLimit =
+          res.usage?.maxMessagesPerDay ?? res.status.entitlements?.maxMessagesPerDay ?? 500;
+        const serverTotalUsed = res.usage?.totalUsed ?? 0;
+        const serverExpiresAt =
+          res.expiresAt && !isNaN(Date.parse(res.expiresAt)) ? new Date(res.expiresAt) : null;
+
+        await prisma.usageSyncState
+          .upsert({
+            where: { id: 'default' },
+            update: {
+              quotaDate,
+              serverDailyUsed,
+              serverDailyLimit,
+              serverTotalUsed,
+              pendingUsageDelta: 0,
+              pendingBatchId: '',
+              serverExpiresAt,
+              serverDaysRemaining: res.daysRemaining,
+              serverTimeMs: BigInt(Math.max(0, Math.floor(res.serverTimeMs))),
+              lastSyncedAt: new Date(),
+              hardStopReason: res.hardStopReason || null,
+            },
+            create: {
+              id: 'default',
+              quotaDate,
+              serverDailyUsed,
+              serverDailyLimit,
+              serverTotalUsed,
+              pendingUsageDelta: 0,
+              pendingBatchId: '',
+              serverExpiresAt,
+              serverDaysRemaining: res.daysRemaining,
+              serverTimeMs: BigInt(Math.max(0, Math.floor(res.serverTimeMs))),
+              lastSyncedAt: new Date(),
+              hardStopReason: res.hardStopReason || null,
+            },
+          })
+          .catch(() => {});
+
+        await prisma.systemSetting
+          .upsert({
+            where: { id: 'default' },
+            update: { dailySentCount: serverDailyUsed, dailySentDate: quotaDate },
+            create: { id: 'default', dailySentCount: serverDailyUsed, dailySentDate: quotaDate },
+          })
+          .catch(() => {});
+      }
+
+      return { synced: res.synced, offline: res.offline, status: res.status };
+    } finally {
+      inFlightSync = null;
     }
-  } catch {
-    dailySent = 0;
+  })();
+
+  return inFlightSync;
+}
+
+export async function getDailyUsageSnapshot(): Promise<DailyUsageSnapshot> {
+  const lic = getEffectiveEntitlements();
+  const { entitlements } = lic;
+
+  const [syncRow, setting] = await Promise.all([
+    Promise.resolve()
+      .then(() => prisma.usageSyncState?.findUnique({ where: { id: 'default' } }))
+      .catch(() => null),
+    Promise.resolve()
+      .then(() =>
+        prisma.systemSetting?.findUnique({
+          where: { id: 'default' },
+          select: { dailySentCount: true, dailySentDate: true },
+        })
+      )
+      .catch(() => null),
+  ]);
+
+  const effectiveNowMs = Math.max(Date.now(), Number(syncRow?.serverTimeMs || 0));
+  const today = new Date(effectiveNowMs).toISOString().slice(0, 10);
+
+  const pendingUsageDelta = Math.max(0, syncRow?.pendingUsageDelta || 0);
+  const serverDailyUsed =
+    syncRow && syncRow.quotaDate === today ? Math.max(0, syncRow.serverDailyUsed || 0) : 0;
+  const fallbackLocalSent =
+    !syncRow && setting && setting.dailySentDate === today
+      ? Math.max(0, setting.dailySentCount || 0)
+      : 0;
+
+  const dailySent = syncRow ? serverDailyUsed + pendingUsageDelta : fallbackLocalSent;
+  const maxMessagesPerDay = syncRow?.serverDailyLimit || entitlements.maxMessagesPerDay;
+
+  let daysRemaining = lic.daysRemaining ?? (lic.valid ? 30 : 0);
+  if (lic.isMaster) {
+    daysRemaining = 99999;
+  } else if (syncRow?.serverExpiresAt) {
+    daysRemaining = Math.max(
+      0,
+      Math.ceil((syncRow.serverExpiresAt.getTime() - effectiveNowMs) / 86_400_000)
+    );
+  }
+
+  let hardStopReason: string | null = null;
+  if (!lic.valid) {
+    hardStopReason = lic.code || 'INVALID_LICENSE';
+  } else if (syncRow?.hardStopReason === 'REVOKED' || syncRow?.hardStopReason === 'EXPIRED') {
+    hardStopReason = syncRow.hardStopReason;
+  } else if (!lic.isMaster && (daysRemaining <= 0 || (typeof lic.daysRemaining === 'number' && lic.daysRemaining <= 0))) {
+    hardStopReason = 'EXPIRED';
+  } else if (dailySent >= maxMessagesPerDay) {
+    hardStopReason = 'DAILY_LIMIT_REACHED';
   }
 
   return {
     dailySent,
-    maxMessagesPerDay: entitlements.maxMessagesPerDay,
-    remaining: Math.max(0, entitlements.maxMessagesPerDay - dailySent),
+    maxMessagesPerDay,
+    remaining: Math.max(0, maxMessagesPerDay - dailySent),
     maxSessions: entitlements.maxSessions,
     allowAiAutoReply: entitlements.allowAiAutoReply,
     allowGroupSuite: entitlements.allowGroupSuite,
+    daysRemaining,
+    serverTotalUsed: Math.max(0, syncRow?.serverTotalUsed || 0) + pendingUsageDelta,
+    pendingUsageDelta,
+    lastSyncedAt: syncRow?.lastSyncedAt ? syncRow.lastSyncedAt.toISOString() : null,
+    hardStopReason,
   };
 }
 
 export async function incrementDailySentCount(by: number = 1): Promise<number> {
-  const today = new Date().toISOString().slice(0, 10);
   const delta = Math.max(1, Math.floor(by));
+  let effectiveNowMs = Date.now();
+  let nextPending = delta;
+
+  try {
+    const existingSync = await prisma.usageSyncState.findUnique({ where: { id: 'default' } });
+    effectiveNowMs = Math.max(Date.now(), Number(existingSync?.serverTimeMs || 0));
+    const today = new Date(effectiveNowMs).toISOString().slice(0, 10);
+
+    const prevPending = Math.max(0, existingSync?.pendingUsageDelta || 0);
+    nextPending = prevPending + delta;
+
+    await prisma.usageSyncState.upsert({
+      where: { id: 'default' },
+      update: {
+        pendingUsageDelta: nextPending,
+        pendingBatchId: existingSync?.pendingBatchId || crypto.randomUUID(),
+        quotaDate: existingSync?.quotaDate || today,
+      },
+      create: {
+        id: 'default',
+        quotaDate: today,
+        pendingUsageDelta: nextPending,
+        pendingBatchId: crypto.randomUUID(),
+      },
+    });
+  } catch {
+    // Non-fatal SQLite error
+  }
+
+  const today = new Date(effectiveNowMs).toISOString().slice(0, 10);
+  let nextLocalCount = delta;
   try {
     const existing = await prisma.systemSetting.findUnique({
       where: { id: 'default' },
       select: { dailySentCount: true, dailySentDate: true },
     });
-    const nextCount =
+    nextLocalCount =
       existing && existing.dailySentDate === today
         ? Math.max(0, existing.dailySentCount || 0) + delta
         : delta;
 
     await prisma.systemSetting.upsert({
       where: { id: 'default' },
-      update: { dailySentCount: nextCount, dailySentDate: today },
-      create: { id: 'default', dailySentCount: nextCount, dailySentDate: today },
+      update: { dailySentCount: nextLocalCount, dailySentDate: today },
+      create: { id: 'default', dailySentCount: nextLocalCount, dailySentDate: today },
     });
-    return nextCount;
   } catch {
-    return 0;
+    // ignore
   }
+
+  // Batched server flush every 10 sends
+  if (nextPending >= 10) {
+    void syncLicenseAndUsageWithServer({ force: true }).catch(() => {});
+  }
+
+  return nextLocalCount;
 }
 
 export function enforceSessionLimit(currentCount: number): {
@@ -112,9 +306,40 @@ export async function enforceDailyMessageQuota(): Promise<{
   code?: string;
   limit: number;
   used: number;
+  daysRemaining: number;
   error?: string;
 }> {
   const snapshot = await getDailyUsageSnapshot();
+  if (snapshot.hardStopReason === 'EXPIRED') {
+    return {
+      allowed: false,
+      code: 'EXPIRED',
+      limit: snapshot.maxMessagesPerDay,
+      used: snapshot.dailySent,
+      daysRemaining: snapshot.daysRemaining,
+      error: 'Your subscription has expired (0 days remaining). Please renew your license to continue.',
+    };
+  }
+  if (snapshot.hardStopReason && snapshot.hardStopReason !== 'DAILY_LIMIT_REACHED') {
+    return {
+      allowed: false,
+      code: snapshot.hardStopReason,
+      limit: snapshot.maxMessagesPerDay,
+      used: snapshot.dailySent,
+      daysRemaining: snapshot.daysRemaining,
+      error: `License is not active (${snapshot.hardStopReason}). Please re-verify your subscription.`,
+    };
+  }
+  if (snapshot.daysRemaining <= 0) {
+    return {
+      allowed: false,
+      code: 'EXPIRED',
+      limit: snapshot.maxMessagesPerDay,
+      used: snapshot.dailySent,
+      daysRemaining: snapshot.daysRemaining,
+      error: 'Your subscription has expired (0 days remaining). Please renew your license to continue.',
+    };
+  }
   if (snapshot.dailySent >= snapshot.maxMessagesPerDay) {
     void trackEvent('daily_limit_hit');
     return {
@@ -122,10 +347,16 @@ export async function enforceDailyMessageQuota(): Promise<{
       code: 'DAILY_LIMIT_REACHED',
       limit: snapshot.maxMessagesPerDay,
       used: snapshot.dailySent,
-      error: `Daily license message limit reached (${snapshot.dailySent}/${snapshot.maxMessagesPerDay}). Resets tomorrow or contact support to raise your limit.`,
+      daysRemaining: snapshot.daysRemaining,
+      error: `Daily license message limit reached (${snapshot.dailySent}/${snapshot.maxMessagesPerDay}). Resets tomorrow (UTC) or contact support to raise your limit.`,
     };
   }
-  return { allowed: true, limit: snapshot.maxMessagesPerDay, used: snapshot.dailySent };
+  return {
+    allowed: true,
+    limit: snapshot.maxMessagesPerDay,
+    used: snapshot.dailySent,
+    daysRemaining: snapshot.daysRemaining,
+  };
 }
 
 export function enforceFeatureEntitlement(feature: 'ai' | 'groups'): {

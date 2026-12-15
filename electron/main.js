@@ -18,7 +18,7 @@ if (require('electron-squirrel-startup')) {
   process.exit(0);
 }
 
-const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, powerSaveBlocker } = require('electron');
 const path = require('path');
 const http = require('http');
 const net = require('net');
@@ -39,6 +39,13 @@ let openwaProcess = null;
 let isQuitting = false;
 let notificationServer = null;
 let resolvedAppPort = parseInt(process.env.PORT || '3000', 10);
+let powerSaveBlockerId = null;
+let openwaWatchdogTimer = null;
+let openwaRestartTimer = null;
+let openwaRestartAttempts = 0;
+let openwaConsecutiveFailures = 0;
+let openwaStartedAt = 0;
+let lastOpenwaLaunchConfig = null;
 
 const APP_PORT = parseInt(process.env.PORT || '3000', 10);
 const OPENWA_PORT = parseInt(process.env.OPENWA_PORT || '2785', 10);
@@ -314,6 +321,156 @@ function waitForServer(url, timeoutMs = 90000) {
   });
 }
 
+function scheduleOpenwaRestart(reason) {
+  if (isQuitting || !lastOpenwaLaunchConfig || openwaRestartTimer) return;
+  if (openwaStartedAt > 0 && Date.now() - openwaStartedAt > 60000) {
+    openwaRestartAttempts = 0;
+  }
+  const delayMs = Math.min(30000, 2000 * Math.pow(2, Math.min(openwaRestartAttempts, 4)));
+  openwaRestartAttempts += 1;
+  console.warn(`[OpenWA] Scheduling restart #${openwaRestartAttempts} in ${delayMs}ms (${reason})`);
+  openwaRestartTimer = setTimeout(() => {
+    openwaRestartTimer = null;
+    if (isQuitting || !lastOpenwaLaunchConfig) return;
+    spawnOpenwaSidecar(lastOpenwaLaunchConfig);
+  }, delayMs);
+  if (openwaRestartTimer.unref) openwaRestartTimer.unref();
+}
+
+function spawnOpenwaSidecar(cfg) {
+  const { paths, openwaRuntime, openwaPort, appPort, baseEnv, userDataPath } = cfg;
+  lastOpenwaLaunchConfig = cfg;
+  if (!fs.existsSync(paths.openwaEntry)) return;
+
+  console.log(`[OpenWA] Launching bundled gateway on port ${openwaPort}...`);
+  try {
+    reapStaleSessionBrowsers(openwaRuntime, path.join(userDataPath, 'logs'));
+    const engineType = process.env.ENGINE_TYPE || process.env.OPENWA_ENGINE || 'baileys';
+    const bundledChrome = process.env.PUPPETEER_EXECUTABLE_PATH || findBundledChrome(paths.openwaDir);
+    if (engineType === 'whatsapp-web.js') {
+      if (bundledChrome) console.log(`[OpenWA] Using Chromium at ${bundledChrome}`);
+      else console.warn('[OpenWA] No bundled Chromium found — whatsapp-web.js sessions need PUPPETEER_EXECUTABLE_PATH.');
+    } else {
+      console.log('[OpenWA] Engine: baileys (browser-free, no Chromium needed)');
+    }
+    const openwaOut = openLogFile(path.join(userDataPath, 'logs'), 'openwa-sidecar.log');
+    const openwaErr = openLogFile(path.join(userDataPath, 'logs'), 'openwa-sidecar.error.log');
+    const apiMasterKey = process.env.OPENWA_API_KEY || process.env.API_MASTER_KEY || RUNTIME_OPENWA_KEY;
+
+    openwaStartedAt = Date.now();
+    openwaConsecutiveFailures = 0;
+
+    const child = spawn(process.execPath, [paths.openwaEntry], {
+      cwd: paths.openwaDir,
+      env: {
+        ...baseEnv,
+        ELECTRON_RUN_AS_NODE: '1',
+        PORT: String(openwaPort),
+        API_PORT: String(openwaPort),
+        API_MASTER_KEY: apiMasterKey,
+        ...(bundledChrome ? { PUPPETEER_EXECUTABLE_PATH: bundledChrome } : {}),
+        DATABASE_TYPE: 'sqlite',
+        DATABASE_NAME: path.join(openwaRuntime, 'data', 'openwa.sqlite'),
+        MAIN_DATABASE_NAME: path.join(openwaRuntime, 'data', 'main.sqlite'),
+        SESSION_DATA_PATH: path.join(openwaRuntime, 'data', 'sessions'),
+        BAILEYS_AUTH_DIR: path.join(openwaRuntime, 'data', 'baileys'),
+        STORAGE_LOCAL_PATH: path.join(openwaRuntime, 'data', 'media'),
+        PLUGINS_DIR: path.join(openwaRuntime, 'data', 'plugins'),
+        DATABASE_SYNCHRONIZE: 'false',
+        AUTO_START_SESSIONS: 'true',
+        SIMULATE_TYPING: 'true',
+        ENGINE_TYPE: process.env.ENGINE_TYPE || process.env.OPENWA_ENGINE || 'baileys',
+        WWEBJS_WEB_VERSION: process.env.WWEBJS_WEB_VERSION || 'off',
+        WWEBJS_AUTH_TIMEOUT_MS: process.env.WWEBJS_AUTH_TIMEOUT_MS || WWEBJS_AUTH_TIMEOUT_MS,
+        WEBHOOK_SSRF_PROTECT: 'false',
+        SSRF_ALLOWED_HOSTS: '127.0.0.1,localhost',
+        CORS_ORIGINS: `http://127.0.0.1:${appPort},http://localhost:${appPort}`,
+        PUPPETEER_ARGS: process.env.PUPPETEER_ARGS || '--no-sandbox,--disable-setuid-sandbox,--disable-gpu,--disable-dev-shm-usage,--no-first-run,--no-zygote,--disable-extensions,--disable-blink-features=AutomationControlled,--enable-features=QuotaUnlimitedPoolSize,--disk-cache-size=104857600,--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
+      },
+      stdio: ['ignore', openwaOut, openwaErr],
+      windowsHide: true,
+    });
+    openwaProcess = child;
+    child.on('error', (e) => {
+      console.error(`[OpenWA] spawn error: ${e.message}`);
+      if (openwaProcess === child) openwaProcess = null;
+      scheduleOpenwaRestart(`spawn error: ${e.message}`);
+    });
+    child.on('exit', (code, signal) => {
+      console.log(`[OpenWA] exited with code ${code} signal=${signal || 'none'} (see logs/openwa-sidecar.error.log)`);
+      if (openwaProcess === child) {
+        openwaProcess = null;
+        if (!isQuitting) {
+          scheduleOpenwaRestart(`unexpected exit code ${code}`);
+        }
+      }
+    });
+  } catch (e) {
+    console.warn('[OpenWA] Could not start sidecar:', e.message);
+    openwaProcess = null;
+    scheduleOpenwaRestart(`start failure: ${e.message}`);
+  }
+}
+
+function startOpenwaWatchdog(openwaPort) {
+  if (openwaWatchdogTimer) {
+    clearInterval(openwaWatchdogTimer);
+    openwaWatchdogTimer = null;
+  }
+  const apiKey = process.env.OPENWA_API_KEY || process.env.API_MASTER_KEY || RUNTIME_OPENWA_KEY;
+  openwaWatchdogTimer = setInterval(() => {
+    if (isQuitting || !lastOpenwaLaunchConfig) return;
+    if (!openwaProcess) {
+      if (!openwaRestartTimer) {
+        scheduleOpenwaRestart('process missing during watchdog check');
+      }
+      return;
+    }
+    const req = http.get(
+      {
+        hostname: '127.0.0.1',
+        port: openwaPort,
+        path: '/api/sessions',
+        headers: apiKey ? { 'X-API-Key': apiKey } : {},
+        timeout: 5000,
+      },
+      (res) => {
+        res.resume();
+        if (res.statusCode && res.statusCode < 500) {
+          openwaConsecutiveFailures = 0;
+          if (openwaStartedAt > 0 && Date.now() - openwaStartedAt > 60000) {
+            openwaRestartAttempts = 0;
+          }
+        } else {
+          openwaConsecutiveFailures += 1;
+        }
+      }
+    );
+    req.on('timeout', () => {
+      req.destroy();
+      openwaConsecutiveFailures += 1;
+      if (openwaConsecutiveFailures >= 3 && openwaProcess?.pid) {
+        console.warn('[OpenWA] Watchdog detected 3 consecutive timeouts; restarting sidecar...');
+        const stalePid = openwaProcess.pid;
+        openwaProcess = null;
+        killProcessTree(stalePid);
+        scheduleOpenwaRestart('health check timeout');
+      }
+    });
+    req.on('error', () => {
+      openwaConsecutiveFailures += 1;
+      if (openwaConsecutiveFailures >= 3 && openwaProcess?.pid) {
+        console.warn('[OpenWA] Watchdog detected 3 consecutive probe errors; restarting sidecar...');
+        const stalePid = openwaProcess.pid;
+        openwaProcess = null;
+        killProcessTree(stalePid);
+        scheduleOpenwaRestart('health check error');
+      }
+    });
+  }, 30000);
+  if (openwaWatchdogTimer.unref) openwaWatchdogTimer.unref();
+}
+
 // ---------------------------------------------------------------------------
 // 4. Backend services: OpenWA sidecar + local API server
 // ---------------------------------------------------------------------------
@@ -357,73 +514,10 @@ async function startBackendServices(appPort, openwaPort) {
   }
 
   if (fs.existsSync(paths.openwaEntry)) {
-    console.log(`[OpenWA] Launching bundled gateway on port ${openwaPort}...`);
-    try {
-      // Reap browsers orphaned by a previous crash/kill before the sidecar
-      // boots, so no new launch contends on stale profile locks.
-      reapStaleSessionBrowsers(openwaRuntime, path.join(userDataPath, 'logs'));
-      // Chromium is only needed by the whatsapp-web.js engine (opt-in); the
-      // default Baileys engine links browser-free. Still resolve it so an
-      // explicit PUPPETEER_EXECUTABLE_PATH / engine switch keeps working.
-      const engineType = process.env.ENGINE_TYPE || process.env.OPENWA_ENGINE || 'baileys';
-      const bundledChrome = process.env.PUPPETEER_EXECUTABLE_PATH || findBundledChrome(paths.openwaDir);
-      if (engineType === 'whatsapp-web.js') {
-        if (bundledChrome) console.log(`[OpenWA] Using Chromium at ${bundledChrome}`);
-        else console.warn('[OpenWA] No bundled Chromium found â€” whatsapp-web.js sessions need PUPPETEER_EXECUTABLE_PATH.');
-      } else {
-        console.log('[OpenWA] Engine: baileys (browser-free, no Chromium needed)');
-      }
-      // Child stdio goes to log FILES (never a pipe to this GUI process, which
-      // has no console to drain it) â€” see userData/logs/openwa-sidecar.*.log.
-      const openwaOut = openLogFile(path.join(userDataPath, 'logs'), 'openwa-sidecar.log');
-      const openwaErr = openLogFile(path.join(userDataPath, 'logs'), 'openwa-sidecar.error.log');
-
-      // Crucial: CWD must be paths.openwaDir (same drive as dist code) so TypeORM
-      // entity globs resolve without Windows cross-drive mismatches. Explicit
-      // paths ensure writable DBs, sessions, and media live in userData openwaRuntime.
-      openwaProcess = spawn(process.execPath, [paths.openwaEntry], {
-        cwd: paths.openwaDir,
-        env: {
-          ...baseEnv,
-          ELECTRON_RUN_AS_NODE: '1',
-          PORT: String(openwaPort),
-          API_PORT: String(openwaPort),
-          API_MASTER_KEY: process.env.OPENWA_API_KEY || process.env.API_MASTER_KEY || RUNTIME_OPENWA_KEY,
-          ...(bundledChrome ? { PUPPETEER_EXECUTABLE_PATH: bundledChrome } : {}),
-          DATABASE_TYPE: 'sqlite',
-          DATABASE_NAME: path.join(openwaRuntime, 'data', 'openwa.sqlite'),
-          MAIN_DATABASE_NAME: path.join(openwaRuntime, 'data', 'main.sqlite'),
-          SESSION_DATA_PATH: path.join(openwaRuntime, 'data', 'sessions'),
-          BAILEYS_AUTH_DIR: path.join(openwaRuntime, 'data', 'baileys'),
-          STORAGE_LOCAL_PATH: path.join(openwaRuntime, 'data', 'media'),
-          PLUGINS_DIR: path.join(openwaRuntime, 'data', 'plugins'),
-          DATABASE_SYNCHRONIZE: 'false',
-          AUTO_START_SESSIONS: 'true',
-          SIMULATE_TYPING: 'true',
-          // Browser-free engine by default. The Chromium/whatsapp-web.js engine spawns a
-          // full Chrome + WhatsApp Web page and links over CDP, which fails on low-resource
-          // or Defender-scanned Windows machines ("Execution context was destroyed" races
-          // during session start). Baileys links over the raw WhatsApp WebSocket protocol:
-          // no Chromium, no profile locks, QR in ~10s. Set ENGINE_TYPE=whatsapp-web.js to opt back in.
-          ENGINE_TYPE: process.env.ENGINE_TYPE || process.env.OPENWA_ENGINE || 'baileys',
-          WWEBJS_WEB_VERSION: process.env.WWEBJS_WEB_VERSION || 'off',
-          WWEBJS_AUTH_TIMEOUT_MS: process.env.WWEBJS_AUTH_TIMEOUT_MS || WWEBJS_AUTH_TIMEOUT_MS,
-          WEBHOOK_SSRF_PROTECT: 'false',
-          SSRF_ALLOWED_HOSTS: '127.0.0.1,localhost',
-          CORS_ORIGINS: `http://127.0.0.1:${appPort},http://localhost:${appPort}`,
-          PUPPETEER_ARGS: process.env.PUPPETEER_ARGS || '--no-sandbox,--disable-setuid-sandbox,--disable-gpu,--disable-dev-shm-usage,--no-first-run,--no-zygote,--disable-extensions,--disable-blink-features=AutomationControlled,--enable-features=QuotaUnlimitedPoolSize,--disk-cache-size=104857600,--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
-        },
-        stdio: ['ignore', openwaOut, openwaErr],
-        windowsHide: true,
-      });
-      openwaProcess.on('error', (e) => console.error(`[OpenWA] spawn error: ${e.message}`));
-      openwaProcess.on('exit', (code) => console.log(`[OpenWA] exited with code ${code} (see logs/openwa-sidecar.error.log)`));
-    } catch (e) {
-      console.warn('[OpenWA] Could not start sidecar:', e.message);
-      openwaProcess = null;
-    }
+    spawnOpenwaSidecar({ paths, openwaRuntime, openwaPort, appPort, baseEnv, userDataPath });
+    startOpenwaWatchdog(openwaPort);
   } else {
-    console.log('[OpenWA] No bundled gateway found â€” app will use OPENWA_URL from settings (external gateway).');
+    console.log('[OpenWA] No bundled gateway found — app will use OPENWA_URL from settings (external gateway).');
   }
 
   // ---- 4b. local API server ----
@@ -612,6 +706,7 @@ function createWindow(appPort) {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
+      backgroundThrottling: false,
       devTools: !app.isPackaged,
     },
   });
@@ -710,6 +805,16 @@ function killProcessTree(pid) {
 function cleanupChildProcesses() {
   console.log('[App] Cleaning up backend processes...');
   if (licenseHeartbeatTimer) { clearInterval(licenseHeartbeatTimer); licenseHeartbeatTimer = null; }
+  if (openwaWatchdogTimer) { clearInterval(openwaWatchdogTimer); openwaWatchdogTimer = null; }
+  if (openwaRestartTimer) { clearTimeout(openwaRestartTimer); openwaRestartTimer = null; }
+  if (powerSaveBlockerId !== null) {
+    try {
+      if (powerSaveBlocker.isStarted(powerSaveBlockerId)) {
+        powerSaveBlocker.stop(powerSaveBlockerId);
+      }
+    } catch { /* ignore */ }
+    powerSaveBlockerId = null;
+  }
   if (notificationServer) { try { notificationServer.close(); } catch { /* ignore */ } }
   if (backendProcess?.pid) { killProcessTree(backendProcess.pid); backendProcess = null; }
   if (openwaProcess?.pid) { killProcessTree(openwaProcess.pid); openwaProcess = null; }
@@ -748,6 +853,11 @@ ipcMain.handle('license:deactivate', async () =>
 // 9. Lifecycle â€” one exe starts everything
 // ---------------------------------------------------------------------------
 app.whenReady().then(async () => {
+  try {
+    powerSaveBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+  } catch (e) {
+    console.warn('[PowerSave] Could not start blocker:', e.message);
+  }
   startNotificationServer();
 
   const appPort = await resolvePort(APP_PORT);

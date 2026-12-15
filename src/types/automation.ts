@@ -93,8 +93,12 @@ export interface AutomationExecutionState {
   failedCount: number;
   skippedDncCount?: number;
   remainingSecondsForNext: number;
+  actualDelaySeconds?: number;
+  nextSendAt?: string;
+  delayKind?: 'jitter' | 'batch_cooldown' | 'scheduled';
   queue: RecipientQueueItem[];
   logs: ExecutionLog[];
+  campaignId?: string;
   campaignName?: string;
   sessionId?: string;
   scheduledAt?: string;

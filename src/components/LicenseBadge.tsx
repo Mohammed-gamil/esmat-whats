@@ -26,7 +26,7 @@ export function LicenseBadge({ status, onRefresh, compact = false }: LicenseBadg
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const days = status.daysRemaining ?? 0;
+  const days = status.usage?.daysRemaining ?? status.daysRemaining ?? 0;
   const isExpiringSoon = days <= 5;
   const usage = status.usage;
   const ent = status.entitlements || {
@@ -181,6 +181,20 @@ export function LicenseBadge({ status, onRefresh, compact = false }: LicenseBadg
                     {ent.maxSessions}
                   </span>
                 </div>
+                {usage?.lastSyncedAt && (
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[var(--wa-ink-muted)]">Last Server Sync</span>
+                    <span className="text-[var(--wa-ink-muted)]">
+                      {new Date(usage.lastSyncedAt).toLocaleTimeString()}
+                      {usage.pendingUsageDelta ? ` (${usage.pendingUsageDelta} pending)` : ''}
+                    </span>
+                  </div>
+                )}
+                {usage?.hardStopReason && (
+                  <div className="p-2 rounded-lg bg-[#FEF2F2] text-[#991B1B] border border-[#FCA5A5] text-[11px] font-medium">
+                    Limit Alert: {usage.hardStopReason}
+                  </div>
+                )}
                 <div className="flex items-center gap-2 pt-1">
                   <span
                     className={`px-2 py-0.5 rounded-full text-[10px] font-semibold flex items-center gap-1 ${
