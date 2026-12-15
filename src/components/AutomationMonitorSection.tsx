@@ -35,6 +35,8 @@ import {
 } from '@/types/automation';
 import { buildRecipientQueue } from '@/lib/template-engine';
 import { addExecutionLog, createInitialExecutionState } from '@/lib/automation-engine';
+import { QuartPixelAccent } from '@/components/ui/MotionPrimitives';
+import type { VariationInsightItem } from './CampaignRightRail';
 
 interface AutomationMonitorSectionProps {
   parseResult: CsvParseResult | null;
@@ -44,6 +46,8 @@ interface AutomationMonitorSectionProps {
   defaultCountryCode?: string;
   scheduledAt?: string;
   campaignName?: string;
+  onStateChange?: (state: AutomationExecutionState) => void;
+  onInsightsChange?: (variationStats: VariationInsightItem[], bestTimeLabel: string | null) => void;
 }
 
 type QueueFilter = 'all' | 'sent' | 'failed' | 'skipped_dnc' | 'queued';
@@ -56,6 +60,8 @@ export function AutomationMonitorSection({
   defaultCountryCode = '20',
   scheduledAt = '',
   campaignName,
+  onStateChange,
+  onInsightsChange,
 }: AutomationMonitorSectionProps) {
   const [executionState, setExecutionState] = useState<AutomationExecutionState>({
     status: 'idle',
@@ -192,12 +198,16 @@ export function AutomationMonitorSection({
         const res = await fetch(`/api/whatsapp/insights${q}`, { cache: 'no-store' });
         const data = await res.json().catch(() => ({}));
         if (!active || !res.ok || !data.success) return;
-        if (Array.isArray(data.variationStats?.variations)) {
-          setVariationStats(data.variationStats.variations);
-        }
-        if (data.bestTimeToSend?.hasEnoughData && data.bestTimeToSend?.peakWindowLabel) {
-          setBestTimeLabel(data.bestTimeToSend.peakWindowLabel);
-        }
+        const nextVars: VariationInsightItem[] = Array.isArray(data.variationStats?.variations)
+          ? data.variationStats.variations
+          : [];
+        const nextBest: string | null =
+          data.bestTimeToSend?.hasEnoughData && data.bestTimeToSend?.peakWindowLabel
+            ? data.bestTimeToSend.peakWindowLabel
+            : null;
+        setVariationStats(nextVars);
+        if (nextBest) setBestTimeLabel(nextBest);
+        onInsightsChange?.(nextVars, nextBest);
       } catch {
         // non-fatal insights load failure
       }
@@ -206,7 +216,11 @@ export function AutomationMonitorSection({
     return () => {
       active = false;
     };
-  }, [executionState.campaignId, executionState.sentCount, executionState.status]);
+  }, [executionState.campaignId, executionState.sentCount, executionState.status, onInsightsChange]);
+
+  useEffect(() => {
+    onStateChange?.(executionState);
+  }, [executionState, onStateChange]);
 
   // Smooth 500ms client countdown ticker synced to server nextSendAt deadline
   useEffect(() => {
@@ -617,39 +631,28 @@ export function AutomationMonitorSection({
       : 0;
 
   return (
-    <div className="wa-card p-6 md:p-7 space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--wa-border)] pb-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-8 h-8 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] flex items-center justify-center text-sm font-semibold text-[var(--wa-ink)] shrink-0">
-            5
+    <div className="wa-card p-5 md:p-6 space-y-5">
+      {/* Primary Action Footer Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--wa-border)] pb-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="quart-step-badge">05</span>
+            <span className="quart-eyebrow">LAUNCH &amp; EXECUTION</span>
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[11px] border font-mono font-semibold tabular-nums ${
+                executionState.status === 'running' || executionState.status === 'completed'
+                  ? 'wa-alert-mint'
+                  : executionState.status === 'paused'
+                  ? 'wa-alert-warn'
+                  : 'bg-[var(--wa-panel-alt)] text-[var(--wa-ink)] border-[var(--wa-border-strong)]'
+              }`}
+            >
+              {executionState.status.toUpperCase()}
+            </span>
           </div>
-          <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h2 className="text-[20px] font-normal text-[var(--wa-ink)]">
-                Launch &amp; live queue monitor
-              </h2>
-              <span
-                className={`px-3 py-0.5 rounded-full text-xs border font-medium ${
-                  executionState.status === 'running' || executionState.status === 'completed'
-                    ? 'wa-alert-mint'
-                    : executionState.status === 'paused'
-                    ? 'wa-alert-warn'
-                    : 'bg-[var(--wa-panel-alt)] text-[var(--wa-ink-muted)] border-[var(--wa-border-strong)]'
-                }`}
-              >
-                Status: {executionState.status.toUpperCase()}
-              </span>
-
-              <span className="px-2.5 py-0.5 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] text-[var(--wa-ink-muted)] text-[11px] flex items-center gap-1">
-                <Server className="w-3 h-3 text-[#008069]" />
-                <span>24/7 Background Worker</span>
-              </span>
-            </div>
-            <p className="text-xs text-[var(--wa-ink-muted)] mt-0.5">
-              Runs persistently in background even if you switch tabs.
-            </p>
-          </div>
+          <p className="text-xs text-[var(--wa-ink-muted)]">
+            Runs persistently in background even if you switch tabs.
+          </p>
         </div>
 
         {/* Action Controls */}
@@ -666,7 +669,7 @@ export function AutomationMonitorSection({
               ) : (
                 <RotateCcw className="w-4 h-4" />
               )}
-              <span>Retry failed ({failedCount})</span>
+              <span className="tabular-nums">Retry failed ({failedCount})</span>
             </button>
           )}
 
@@ -674,16 +677,17 @@ export function AutomationMonitorSection({
             <button
               onClick={handleStartAutomation}
               disabled={isActionLoading || rows.length === 0}
-              className="px-5 py-2.5 text-xs wa-pill-primary flex items-center gap-2 disabled:opacity-40 cursor-pointer"
+              className="px-6 py-2.5 text-xs wa-pill-primary flex items-center gap-2.5 disabled:opacity-40 cursor-pointer"
             >
               {isActionLoading ? (
                 <RefreshCw className="w-4 h-4 animate-spin" />
               ) : scheduledAt ? (
                 <CalendarClock className="w-4 h-4" />
               ) : (
-                <Play className="w-4 h-4 fill-current" />
+                <Play className="w-3.5 h-3.5 fill-current" />
               )}
-              <span>{scheduledAt ? 'Schedule campaign' : 'Start campaign'}</span>
+              <span>{scheduledAt ? 'Schedule Campaign' : 'Start Campaign'}</span>
+              <QuartPixelAccent />
             </button>
           ) : executionState.status === 'running' || executionState.status === 'scheduled' ? (
             <button
@@ -703,6 +707,7 @@ export function AutomationMonitorSection({
               >
                 <Play className="w-4 h-4 fill-current" />
                 <span>Resume</span>
+                <QuartPixelAccent />
               </button>
               {rows.length > 0 &&
                 parseResult?.filename &&
@@ -739,7 +744,7 @@ export function AutomationMonitorSection({
               title="Save current campaign progress so you can switch to another Excel/CSV and resume later"
             >
               <Bookmark className="w-3.5 h-3.5 text-[#008069]" />
-              <span>Save progress</span>
+              <span>Save Draft</span>
             </button>
           )}
 
@@ -750,7 +755,7 @@ export function AutomationMonitorSection({
               title="View and resume previously saved campaigns"
             >
               <FolderOpen className="w-3.5 h-3.5 text-[#008069]" />
-              <span>Saved ({savedCampaigns.length})</span>
+              <span className="tabular-nums">Drafts ({savedCampaigns.length})</span>
             </button>
           )}
         </div>
@@ -834,7 +839,7 @@ export function AutomationMonitorSection({
             <span>Batch progress</span>
             <span className="font-mono text-[#008069] dark:text-[#25D366]">{progressPercent}%</span>
           </div>
-          <div className="w-full h-2.5 bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] rounded-full overflow-hidden">
+          <div className="w-full h-2.5 bg-[var(--wa-border)]/60 border border-[var(--wa-border-strong)] rounded-full overflow-hidden">
             <div
               className="h-full bg-[#25D366] rounded-full transition-all duration-500"
               style={{ width: `${progressPercent}%` }}
@@ -893,7 +898,7 @@ export function AutomationMonitorSection({
             </div>
           </div>
           {isActiveCountdown && actualDelaySec > 0 && (
-            <div className="w-full h-1.5 bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] rounded-full overflow-hidden">
+            <div className="w-full h-1.5 bg-[var(--wa-border)]/60 border border-[var(--wa-border-strong)] rounded-full overflow-hidden">
               <div
                 className="h-full bg-[#00a884] rounded-full transition-all duration-300"
                 style={{ width: `${delayProgressPct}%` }}
@@ -946,17 +951,17 @@ export function AutomationMonitorSection({
         </div>
       )}
 
-      {/* Recipient Queue Table & Terminal Log 2-Column Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      {/* Recipient Queue Table & Terminal Log Stack */}
+      <div className="space-y-5">
         <div className="space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-center gap-1 p-1 bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] rounded-full text-xs flex-wrap">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-1 p-1 bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] rounded-xl text-xs flex-wrap">
               <button
                 type="button"
                 onClick={() => setActiveFilter('all')}
-                className={`px-3 py-1 rounded-full transition-colors cursor-pointer ${
+                className={`px-3 py-1 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                   activeFilter === 'all'
-                    ? 'bg-[#25D366] text-[#111B21] font-semibold'
+                    ? 'bg-[var(--quart-cta-bg)] text-[var(--quart-cta-ink)] font-semibold'
                     : 'text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)]'
                 }`}
               >
@@ -965,10 +970,10 @@ export function AutomationMonitorSection({
               <button
                 type="button"
                 onClick={() => setActiveFilter('sent')}
-                className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                className={`px-3 py-1 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                   activeFilter === 'sent'
-                    ? 'bg-emerald-500 text-white font-bold shadow-sm'
-                    : 'text-white/60 hover:text-emerald-400'
+                    ? 'bg-[#008069] text-white font-semibold'
+                    : 'text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)]'
                 }`}
               >
                 Sent ({sentCount})
@@ -976,12 +981,12 @@ export function AutomationMonitorSection({
               <button
                 type="button"
                 onClick={() => setActiveFilter('failed')}
-                className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                className={`px-3 py-1 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                   activeFilter === 'failed'
-                    ? 'bg-rose-500 text-white font-bold shadow-sm'
+                    ? 'bg-[#DC2626] text-white font-semibold'
                     : failedCount > 0
-                    ? 'text-rose-400 font-bold hover:text-rose-300'
-                    : 'text-white/60 hover:text-rose-400'
+                    ? 'text-[#991B1B] dark:text-[#FECDD3] font-semibold hover:bg-[var(--wa-hover)]'
+                    : 'text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)]'
                 }`}
               >
                 Failed ({failedCount})
@@ -989,12 +994,12 @@ export function AutomationMonitorSection({
               <button
                 type="button"
                 onClick={() => setActiveFilter('skipped_dnc')}
-                className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                className={`px-3 py-1 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                   activeFilter === 'skipped_dnc'
-                    ? 'bg-amber-500 text-slate-950 font-bold shadow-sm'
+                    ? 'bg-[#D97706] text-white font-semibold'
                     : skippedDncCount > 0
-                    ? 'text-amber-300 font-bold hover:text-amber-200'
-                    : 'text-white/60 hover:text-amber-300'
+                    ? 'text-[#92400E] dark:text-[#FDE68A] font-semibold hover:bg-[var(--wa-hover)]'
+                    : 'text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)]'
                 }`}
               >
                 DNC ({skippedDncCount})
@@ -1002,10 +1007,10 @@ export function AutomationMonitorSection({
               <button
                 type="button"
                 onClick={() => setActiveFilter('queued')}
-                className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                className={`px-3 py-1 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                   activeFilter === 'queued'
-                    ? 'bg-cyan-500 text-white font-bold shadow-sm'
-                    : 'text-white/60 hover:text-cyan-400'
+                    ? 'bg-[var(--quart-cta-bg)] text-[var(--quart-cta-ink)] font-semibold'
+                    : 'text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)]'
                 }`}
               >
                 Queued ({queuedCount})
@@ -1013,14 +1018,14 @@ export function AutomationMonitorSection({
             </div>
 
             {/* Export Actions */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               {failedCount > 0 && (
                 <button
                   onClick={handleExportFailedCsv}
-                  className="text-xs text-rose-400 hover:text-rose-300 flex items-center gap-1 font-medium bg-rose-500/10 px-2 py-1 rounded-lg border border-rose-500/20 cursor-pointer"
+                  className="text-xs wa-alert-error flex items-center gap-1.5 font-semibold px-3 py-1.5 rounded-full whitespace-nowrap shrink-0 cursor-pointer"
                   title="Export only failed recipients as CSV"
                 >
-                  <Download className="w-3 h-3" />
+                  <Download className="w-3.5 h-3.5 shrink-0" />
                   <span>Export Failed</span>
                 </button>
               )}
@@ -1028,10 +1033,10 @@ export function AutomationMonitorSection({
               {executionState.queue.length > 0 && (
                 <button
                   onClick={handleExportDeliveryReportCsv}
-                  className="text-xs text-[#25D366] hover:text-white flex items-center gap-1 font-medium bg-white/5 px-2.5 py-1 rounded-lg border border-white/10 cursor-pointer"
+                  className="text-xs wa-pill-secondary flex items-center gap-1.5 px-3.5 py-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                   title="Export full delivery status report CSV"
                 >
-                  <Download className="w-3 h-3" />
+                  <Download className="w-3.5 h-3.5 shrink-0" />
                   <span>Export Delivery Report CSV</span>
                 </button>
               )}
@@ -1039,23 +1044,23 @@ export function AutomationMonitorSection({
           </div>
 
           {/* Queue List Table */}
-          <div className="overflow-hidden rounded-xl border border-white/10 bg-[#0b141a] max-h-[350px] overflow-y-auto scrollbar-thin">
+          <div className="rounded-xl border border-[var(--wa-border-strong)] bg-[var(--wa-panel)] max-h-[340px] overflow-auto scrollbar-thin">
             {filteredQueue.length === 0 ? (
-              <div className="p-8 text-center text-xs text-white/40 font-mono">
+              <div className="p-8 text-center text-xs text-[var(--wa-ink-muted)] font-mono">
                 {activeFilter === 'all'
                   ? 'No items in execution queue. Upload a CSV file above to populate.'
                   : `No ${activeFilter} recipients in current queue.`}
               </div>
             ) : (
               <table className="w-full text-left text-xs font-mono">
-                <thead className="bg-[#111b21] text-white/60 sticky top-0 border-b border-white/10">
+                <thead className="bg-[var(--wa-rail)] text-[var(--wa-ink)] sticky top-0 border-b border-[var(--wa-border-strong)]">
                   <tr>
-                    <th className="p-2.5">Target</th>
-                    <th className="p-2.5">Variation</th>
-                    <th className="p-2.5 text-right">Status / Action</th>
+                    <th className="p-2.5 font-semibold">Target</th>
+                    <th className="p-2.5 font-semibold">Variation</th>
+                    <th className="p-2.5 text-right font-semibold">Status / Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/5 text-slate-300">
+                <tbody className="divide-y divide-[var(--wa-border)] text-[var(--wa-ink)]">
                   {filteredQueue.map((item) => {
                     const isCurrent =
                       executionState.queue[executionState.currentIndex]?.id === item.id &&
@@ -1066,31 +1071,31 @@ export function AutomationMonitorSection({
                       <tr
                         key={item.id}
                         className={`transition-colors ${
-                          isCurrent ? 'bg-[#00a884]/15 font-bold' : 'hover:bg-white/5'
+                          isCurrent ? 'bg-[#25D366]/15 font-semibold' : 'hover:bg-[var(--wa-hover)]'
                         }`}
                       >
                         <td className="p-2.5">
-                          <span className="text-white block font-medium">
+                          <span className="text-[var(--wa-ink)] block font-semibold">
                             {item.recipientContact}
                           </span>
-                          <span className="text-[10px] text-white/40 block max-w-[140px] truncate">
+                          <span className="text-[10px] text-[var(--wa-ink-muted)] block max-w-[140px] truncate">
                             {item.imageUrl ? '📷 ' : ''}
                             {item.resolvedMessage}
                           </span>
                           {item.messageId && (
-                            <span className="text-[9px] text-[#10b981]/70 block font-mono truncate mt-0.5" title={`Message ID: ${item.messageId}`}>
+                            <span className="text-[9px] text-[#008069] dark:text-[#25D366] block font-mono truncate mt-0.5" title={`Message ID: ${item.messageId}`}>
                               ID: {item.messageId}
                             </span>
                           )}
                           {item.error && (
-                            <span className="text-[10px] text-rose-400 block max-w-[180px] truncate mt-0.5">
+                            <span className="text-[10px] text-[#991B1B] dark:text-[#FECDD3] block max-w-[180px] truncate mt-0.5">
                               ⚠️ {item.error}
                             </span>
                           )}
                         </td>
 
                         <td className="p-2.5">
-                          <span className="px-2 py-0.5 rounded bg-[#111b21] text-slate-200 text-[10px] border border-white/10">
+                          <span className="px-2 py-0.5 rounded bg-[var(--wa-panel-alt)] text-[var(--wa-ink)] text-[10px] border border-[var(--wa-border-strong)]">
                             {item.assignedVariation.title}
                           </span>
                         </td>
@@ -1100,14 +1105,14 @@ export function AutomationMonitorSection({
                             <span
                               className={`px-2 py-0.5 rounded text-[10px] uppercase font-bold border ${
                                 item.status === 'sent'
-                                  ? 'bg-[#10b981]/20 text-[#10b981] border-[#10b981]/40'
+                                  ? 'wa-alert-mint'
                                   : item.status === 'sending'
-                                  ? 'bg-[#00a884]/20 text-[#25D366] border-[#00a884]/40 animate-pulse'
+                                  ? 'wa-alert-mint animate-pulse'
                                   : item.status === 'failed'
-                                  ? 'bg-rose-500/20 text-rose-400 border-rose-500/40'
+                                  ? 'wa-alert-error'
                                   : item.status === 'skipped_dnc' || item.status === 'skipped'
-                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                                  : 'bg-[#111b21] text-white/50 border-white/10'
+                                  ? 'wa-alert-warn'
+                                  : 'bg-[var(--wa-panel-alt)] text-[var(--wa-ink-muted)] border-[var(--wa-border-strong)]'
                               }`}
                             >
                               {item.status === 'skipped_dnc' ? 'SKIPPED (DNC)' : item.status}
@@ -1118,7 +1123,7 @@ export function AutomationMonitorSection({
                               <button
                                 onClick={() => handleRetrySingle(item.id)}
                                 disabled={isRetrying}
-                                className="p-1 rounded bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 border border-rose-500/30 text-[10px] transition-all cursor-pointer flex items-center gap-0.5"
+                                className="p-1 rounded wa-alert-error text-[10px] font-semibold transition-all cursor-pointer flex items-center gap-0.5"
                                 title="Resend message to this number now"
                               >
                                 {isRetrying ? (
@@ -1141,42 +1146,42 @@ export function AutomationMonitorSection({
         </div>
 
         {/* Real-time Execution Terminal Logs Column */}
-        <div className="space-y-3 bg-[#0b141a] p-4 rounded-xl border border-white/10 font-mono flex flex-col justify-between">
-          <div className="flex items-center justify-between border-b border-white/10 pb-2">
-            <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-              <Terminal className="w-4 h-4 text-[#06b6d4]" />
+        <div className="space-y-3 bg-[var(--wa-panel-alt)] p-4 rounded-xl border border-[var(--wa-border-strong)] font-mono flex flex-col justify-between">
+          <div className="flex items-center justify-between border-b border-[var(--wa-border)] pb-2">
+            <span className="text-xs font-semibold text-[var(--wa-ink)] flex items-center gap-1.5">
+              <Terminal className="w-4 h-4 text-[#1D63FF]" />
               <span>Server-Side Execution Log Terminal</span>
             </span>
-            <span className="text-[10px] text-white/40">
+            <span className="text-[10px] text-[var(--wa-ink-muted)] tabular-nums">
               {executionState.logs.length} Event(s) Recorded
             </span>
           </div>
 
           <div
             ref={terminalContainerRef}
-            className="bg-[#060f13] p-3 rounded-lg border border-white/5 h-[300px] overflow-y-auto space-y-1.5 text-[11px] leading-relaxed scrollbar-thin"
+            className="bg-[var(--wa-input-bg)] p-3 rounded-lg border border-[var(--wa-border)] h-[210px] overflow-y-auto space-y-1.5 text-[11px] leading-relaxed scrollbar-thin"
           >
             {executionState.logs.length === 0 ? (
-              <div className="text-white/40 italic">Waiting for automation execution events...</div>
+              <div className="text-[var(--wa-ink-muted)] italic">Waiting for automation execution events...</div>
             ) : (
               executionState.logs.map((log) => {
                 const timeStr = new Date(log.timestamp).toLocaleTimeString();
                 return (
                   <div key={log.id} className="flex items-start gap-2">
-                    <span className="text-white/40 text-[10px] shrink-0 font-mono">
+                    <span className="text-[var(--wa-ink-muted)] text-[10px] shrink-0 font-mono tabular-nums">
                       [{timeStr}]
                     </span>
                     <span
                       className={`break-all ${
                         log.type === 'success'
-                          ? 'text-[#10b981]'
+                          ? 'text-[#008069] dark:text-[#25D366] font-medium'
                           : log.type === 'error'
-                          ? 'text-rose-400 font-bold'
+                          ? 'text-[#991B1B] dark:text-[#FECDD3] font-bold'
                           : log.type === 'warning'
-                          ? 'text-amber-300'
+                          ? 'text-[#92400E] dark:text-[#FDE68A] font-medium'
                           : log.type === 'step'
-                          ? 'text-[#06b6d4]'
-                          : 'text-slate-300'
+                          ? 'text-[#1D63FF] dark:text-[#60A5FA] font-medium'
+                          : 'text-[var(--wa-ink)]'
                       }`}
                     >
                       {log.message}

@@ -50,7 +50,13 @@ function main() {
   fs.copyFileSync(path.join(SRC, 'package.json'), path.join(DEST, 'package.json'));
   console.log('[openwa-bundle] Copied openwa/package.json -> openwa-bundle/package.json');
   copyDir(path.join(SRC, 'node_modules'), path.join(DEST, 'node_modules'));
-  copyDir(path.join(SRC, 'dashboard', 'dist'), path.join(DEST, 'dashboard', 'dist'));
+
+  // Drop OpenWA's standalone web dashboard (Quart provides the UI and sets SERVE_DASHBOARD=false)
+  const staleDashboard = path.join(DEST, 'dashboard');
+  if (fs.existsSync(staleDashboard)) {
+    fs.rmSync(staleDashboard, { recursive: true, force: true });
+    console.log('[openwa-bundle] Removed unused OpenWA dashboard SPA (SERVE_DASHBOARD=false).');
+  }
 
   // Chromium is OPT-IN. The default engine is baileys (browser-free WebSocket),
   // so the bundled browser (~408 MB unpacked) is dead weight in the installer.
@@ -75,9 +81,10 @@ function main() {
     console.log('[openwa-bundle] Skipping Chromium (.chrome) — baileys is the default engine. Set OPENWA_BUNDLE_CHROME=1 to bundle it for whatsapp-web.js.');
   }
 
-  // Drop runtime-irrelevant files from the staged modules (tests, sourcemaps,
-  // docs). Fewer files = faster packaging and a smaller installer. The source
-  // tree is left untouched.
+  // Drop runtime-irrelevant files from staged dist & node_modules (tests, sourcemaps,
+  // typings, docs, unused cross-platform natives). The source tree is left untouched.
+  pruneStagedDist(path.join(DEST, 'dist'));
+  prunePlatformAndDevBloat(path.join(DEST, 'node_modules'));
   pruneStagedJunk(path.join(DEST, 'node_modules'));
 
   // Ensure navigation patch is applied in the staged distribution bundle
@@ -98,7 +105,88 @@ const JUNK_DIRS = new Set([
   'docs', 'doc', 'examples', 'example', 'demo', 'demos', 'sample', 'samples',
   '.github', '.vscode', '.idea', 'coverage', '.nyc_output', 'benchmark', 'benchmarks',
 ]);
-const JUNK_FILE_RES = [/\.map$/i, /\.tsbuildinfo$/i, /\.eslintrc(\..*)?$/i, /\.jshintrc$/i, /\.flowconfig$/i];
+const JUNK_FILE_RES = [
+  /\.map$/i,
+  /\.d\.(ts|mts|cts)$/i,
+  /\.tsbuildinfo$/i,
+  /\.eslintrc(\..*)?$/i,
+  /\.jshintrc$/i,
+  /\.flowconfig$/i,
+  /^(README|CHANGELOG|HISTORY|CONTRIBUTING)(\.md)?$/i,
+];
+
+function pruneStagedDist(distDir) {
+  if (!fs.existsSync(distDir)) return;
+  let removed = 0;
+  const stack = [distDir];
+  while (stack.length) {
+    const dir = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(full);
+      } else if (/\.(map|d\.ts|d\.mts|d\.cts)$/i.test(entry.name) || /\.(spec|test)\.js$/i.test(entry.name)) {
+        try {
+          fs.rmSync(full, { force: true });
+          removed++;
+        } catch { /* ignore */ }
+      }
+    }
+  }
+  console.log(`[openwa-bundle] Pruned ${removed} map/typing/test files from staged dist.`);
+}
+
+function prunePlatformAndDevBloat(nmDir) {
+  if (!fs.existsSync(nmDir)) return;
+  const targetTag = `${process.platform}-${process.arch}`;
+
+  // 1. Remove dev-only packages that leak into transitive trees (not needed at runtime)
+  for (const rel of ['typescript', '@types']) {
+    const p = path.join(nmDir, rel);
+    if (fs.existsSync(p)) {
+      fs.rmSync(p, { recursive: true, force: true });
+      console.log(`[openwa-bundle] Pruned dev-only package ${rel}`);
+    }
+  }
+
+  // 2. Remove sharp WASM fallback when native host sharp binary is present
+  const sharpNative = path.join(nmDir, '@img', `sharp-${targetTag}`);
+  const sharpWasm = path.join(nmDir, '@img', 'sharp-wasm32');
+  if (fs.existsSync(sharpNative) && fs.existsSync(sharpWasm)) {
+    fs.rmSync(sharpWasm, { recursive: true, force: true });
+    console.log('[openwa-bundle] Pruned unused @img/sharp-wasm32 (native binary present)');
+  }
+
+  // 3. Prune better-sqlite3 C source (deps/, src/) and foreign OS/arch prebuilds
+  const bsqlDir = path.join(nmDir, 'better-sqlite3');
+  if (fs.existsSync(bsqlDir)) {
+    for (const sub of ['deps', 'src', 'binding.gyp']) {
+      const p = path.join(bsqlDir, sub);
+      if (fs.existsSync(p)) fs.rmSync(p, { recursive: true, force: true });
+    }
+    const prebuildsDir = path.join(bsqlDir, 'prebuilds');
+    if (fs.existsSync(prebuildsDir)) {
+      const keepName = `${targetTag}.node`;
+      const hasTarget = fs.existsSync(path.join(prebuildsDir, keepName));
+      if (hasTarget) {
+        let dropped = 0;
+        for (const entry of fs.readdirSync(prebuildsDir)) {
+          if (entry !== keepName) {
+            fs.rmSync(path.join(prebuildsDir, entry), { recursive: true, force: true });
+            dropped++;
+          }
+        }
+        console.log(`[openwa-bundle] Pruned ${dropped} foreign better-sqlite3 prebuilds (kept ${keepName})`);
+      }
+    }
+  }
+}
 
 function pruneStagedJunk(rootDir) {
   if (!fs.existsSync(rootDir)) return;

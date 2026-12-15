@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import {
-  Users,
   Search,
   Send,
   Ban,
@@ -16,6 +16,12 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { CsvParseResult, CsvRow } from '@/types/automation';
+import { detectTextDirection } from '@/lib/bidi';
+import {
+  QuartPixelAccent,
+  SmoothAccordion,
+  SPRING_PRIMARY,
+} from '@/components/ui/MotionPrimitives';
 
 interface LeadRow {
   id: string;
@@ -114,6 +120,7 @@ function SpeedBadge({ speed }: { speed: string | null }) {
 }
 
 export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
+  const prefersReduced = useReducedMotion();
   const [leads, setLeads] = useState<LeadRow[]>([]);
   const [campaigns, setCampaigns] = useState<CampaignOption[]>([]);
   const [bestTime, setBestTime] = useState<BestTimeSummary | null>(null);
@@ -290,30 +297,26 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
     <div className="space-y-5">
       {/* Header & Top Action Bar */}
       <div className="wa-card p-5 md:p-6 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-[#E7FCE3] dark:bg-[#005C4B] border border-[#111B21] dark:border-[#00A884] flex items-center justify-center text-[#111B21] dark:text-[#25D366] shrink-0">
-              <Users className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-[20px] font-normal text-[var(--wa-ink)]">My Leads</h2>
-                <span className="px-2.5 py-0.5 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] text-xs font-mono text-[var(--wa-ink)]">
-                  {total} contacted
-                </span>
-                {bestTime?.hasEnoughData && bestTime.peakWindowLabel && (
-                  <span className="px-3 py-0.5 rounded-full wa-alert-mint text-xs font-medium inline-flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-[#008069]" />
-                    <span>
-                      Highest reply rate: <strong>{bestTime.peakWindowLabel}</strong>
-                    </span>
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="quart-eyebrow">LEAD INTELLIGENCE // OUTREACH PROFILES</span>
+              <span className="px-2.5 py-0.5 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] text-xs font-mono text-[var(--wa-ink)] tabular-nums">
+                {total.toLocaleString()} contacted
+              </span>
+              {bestTime?.hasEnoughData && bestTime.peakWindowLabel && (
+                <span className="px-3 py-0.5 rounded-full wa-alert-mint text-xs font-medium inline-flex items-center gap-1.5 tabular-nums">
+                  <Clock className="w-3.5 h-3.5 text-[#008069]" />
+                  <span>
+                    Highest reply rate: <strong>{bestTime.peakWindowLabel}</strong>
                   </span>
-                )}
-              </div>
-              <p className="text-xs text-[var(--wa-ink-muted)] mt-0.5">
-                Every contacted number with saved variables, reply speed, A/B history, and DNC protection.
-              </p>
+                </span>
+              )}
             </div>
+            <h1 className="quart-heading text-3xl text-[var(--wa-ink)]">My Leads</h1>
+            <p className="text-xs text-[var(--wa-ink-muted)]">
+              Every contacted number with saved variables, reply speed, A/B history, and DNC protection.
+            </p>
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
@@ -322,7 +325,7 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
               onClick={() => setShowKeywords((p) => !p)}
               className="px-3.5 py-2 rounded-full wa-pill-secondary text-xs flex items-center gap-1.5 cursor-pointer"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-[#008069]" />
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#1D63FF]" />
               <span>Auto-DNC Keywords</span>
             </button>
 
@@ -340,17 +343,18 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
               type="button"
               onClick={handleCreateFollowUp}
               disabled={eligibleForFollowUp.length === 0}
-              className="px-4 py-2 rounded-full wa-pill-primary text-xs flex items-center gap-2 cursor-pointer disabled:opacity-40"
+              className="px-4 py-2 rounded-full wa-pill-primary text-xs flex items-center gap-2 cursor-pointer disabled:opacity-40 tabular-nums"
               title="Load filtered non-DNC leads with their saved variables into Bulk Sender"
             >
               <Send className="w-3.5 h-3.5" />
               <span>Create Follow-up Campaign ({eligibleForFollowUp.length})</span>
+              <QuartPixelAccent />
             </button>
           </div>
         </div>
 
         {/* Configurable Auto-DNC Keywords Bar */}
-        {showKeywords && (
+        <SmoothAccordion open={showKeywords}>
           <div className="p-4 wa-card-soft space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-semibold text-[var(--wa-ink)] flex items-center gap-1.5">
@@ -364,10 +368,11 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
+                dir="auto"
                 value={keywordsText}
                 onChange={(e) => setKeywordsText(e.target.value)}
                 placeholder="stop, unsubscribe, وقف, لا ترسل, غير مهتم, بلوك"
-                className="flex-1 px-3 py-2 rounded-xl bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] text-xs text-[var(--wa-ink)] focus:outline-none focus:border-[#008069]"
+                className="flex-1 px-3 py-2 rounded-xl bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] text-xs text-[var(--wa-ink)] focus:border-[var(--quart-accent)] bidi-plaintext"
               />
               <button
                 type="button"
@@ -375,11 +380,11 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
                 disabled={savingKeywords}
                 className="px-4 py-2 rounded-xl wa-pill-primary text-xs cursor-pointer disabled:opacity-50"
               >
-                {savingKeywords ? 'Saving...' : 'Save Keywords'}
+                {savingKeywords ? 'Saving…' : 'Save Keywords'}
               </button>
             </div>
           </div>
-        )}
+        </SmoothAccordion>
 
         {/* Segment Filter Bar */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 pt-1">
@@ -390,14 +395,14 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search phone or name..."
-              className="w-full pl-8 pr-3 py-2 rounded-xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] text-xs text-[var(--wa-ink)] focus:outline-none focus:border-[#008069]"
+              className="w-full pl-8 pr-3 py-2 rounded-xl bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] text-xs text-[var(--wa-ink)] placeholder:text-[var(--wa-ink-muted)] focus:border-[var(--quart-accent)]"
             />
           </div>
 
           <select
             value={campaignId}
             onChange={(e) => setCampaignId(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] text-xs text-[var(--wa-ink)]"
+            className="px-3 py-2 rounded-xl bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] text-xs text-[var(--wa-ink)]"
           >
             <option value="all">All Campaigns</option>
             {campaigns.map((c) => (
@@ -410,7 +415,7 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
           <select
             value={responseStatus}
             onChange={(e) => setResponseStatus(e.target.value as any)}
-            className="px-3 py-2 rounded-xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] text-xs text-[var(--wa-ink)]"
+            className="px-3 py-2 rounded-xl bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] text-xs text-[var(--wa-ink)]"
           >
             <option value="all">Status: All</option>
             <option value="responded">Responded</option>
@@ -420,7 +425,7 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
           <select
             value={replySpeedClass}
             onChange={(e) => setReplySpeedClass(e.target.value as any)}
-            className="px-3 py-2 rounded-xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] text-xs text-[var(--wa-ink)]"
+            className="px-3 py-2 rounded-xl bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] text-xs text-[var(--wa-ink)]"
           >
             <option value="all">Reply Speed: All</option>
             <option value="fast">Fast Replier (&le;15m)</option>
@@ -431,7 +436,7 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
           <select
             value={lastDatePreset}
             onChange={(e) => setLastDatePreset(e.target.value as any)}
-            className="px-3 py-2 rounded-xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] text-xs text-[var(--wa-ink)]"
+            className="px-3 py-2 rounded-xl bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] text-xs text-[var(--wa-ink)]"
           >
             <option value="any">Last Sent: Any Time</option>
             <option value="gt3">Last Sent &gt; 3 days ago</option>
@@ -444,7 +449,7 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
           <select
             value={dncFilter}
             onChange={(e) => setDncFilter(e.target.value as any)}
-            className="px-3 py-2 rounded-xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] text-xs text-[var(--wa-ink)]"
+            className="px-3 py-2 rounded-xl bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] text-xs text-[var(--wa-ink)]"
           >
             <option value="all">DNC: Show All</option>
             <option value="exclude">Exclude DNC</option>
@@ -470,7 +475,7 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="bg-[var(--wa-panel-alt)] border-b border-[var(--wa-border)] text-[11px] text-[var(--wa-ink-muted)] uppercase tracking-wide">
+                <tr className="bg-[var(--wa-rail)] border-b border-[var(--wa-border-strong)] text-[11px] font-semibold text-[var(--wa-ink)] uppercase tracking-wide">
                   <th className="py-3 px-4">Number / Name</th>
                   <th className="py-3 px-4">Last Campaign</th>
                   <th className="py-3 px-4">Variables</th>
@@ -480,20 +485,26 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--wa-border)]">
-                {leads.map((lead) => {
+                {leads.map((lead, idx) => {
                   const varEntries = Object.entries(lead.variables || {}).slice(0, 3);
                   return (
-                    <tr
+                    <motion.tr
                       key={lead.id}
+                      initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        duration: 0.18,
+                        delay: prefersReduced ? 0 : Math.min(idx * 0.025, 0.25),
+                      }}
                       onClick={() => void openLeadDetail(lead.id)}
-                      className="hover:bg-[var(--wa-hover)] cursor-pointer transition-colors"
+                      className="group hover:bg-[var(--wa-hover)] cursor-pointer transition-colors"
                     >
                       <td className="py-3 px-4">
-                        <div className="font-mono font-semibold text-[var(--wa-ink)]">
+                        <div className="font-mono font-semibold text-[var(--wa-ink)] tabular-nums">
                           +{lead.phone}
                         </div>
                         {lead.displayName && (
-                          <div className="text-[11px] text-[var(--wa-ink-muted)] truncate max-w-[180px]">
+                          <div dir="auto" className="text-[11px] text-[var(--wa-ink-muted)] truncate max-w-[180px] bidi-plaintext">
                             {lead.displayName}
                           </div>
                         )}
@@ -502,7 +513,7 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
                         <div className="text-[var(--wa-ink)] font-medium truncate max-w-[180px]">
                           {lead.lastCampaignName || '—'}
                         </div>
-                        <div className="text-[11px] text-[var(--wa-ink-muted)]">
+                        <div className="text-[11px] text-[var(--wa-ink-muted)] tabular-nums">
                           {lead.lastSentAt ? new Date(lead.lastSentAt).toLocaleDateString() : '—'} •{' '}
                           {lead.totalSentCount} sent
                         </div>
@@ -513,7 +524,7 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
                             varEntries.map(([k, v]) => (
                               <span
                                 key={k}
-                                className="px-1.5 py-0.5 rounded bg-[var(--wa-panel-alt)] border border-[var(--wa-border)] text-[10px] text-[var(--wa-ink-muted)] truncate max-w-[140px]"
+                                className="px-1.5 py-0.5 rounded bg-[var(--wa-panel-alt)] border border-[var(--wa-border)] text-[10px] text-[var(--wa-ink-muted)] truncate max-w-[140px] bidi-isolate"
                               >
                                 {k}: <strong className="text-[var(--wa-ink)]">{v}</strong>
                               </span>
@@ -538,7 +549,7 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
                         <div className="flex flex-col gap-0.5 items-start">
                           <SpeedBadge speed={lead.replySpeedClass} />
                           {lead.lastRepliedAt && (
-                            <span className="text-[10px] text-[var(--wa-ink-muted)]">
+                            <span className="text-[10px] text-[var(--wa-ink-muted)] tabular-nums">
                               {formatHour(lead.lastReplyHour)}
                               {lead.lastReplyDelaySec !== null
                                 ? ` (${formatReplyDelay(lead.lastReplyDelaySec)})`
@@ -557,17 +568,17 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
                           type="button"
                           disabled={togglingDncPhone === lead.phone}
                           onClick={() => void handleToggleDnc(lead, !lead.isDnc)}
-                          className={`px-3 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors inline-flex items-center gap-1 disabled:opacity-50 ${
+                          className={`px-3 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-all inline-flex items-center gap-1 disabled:opacity-50 ${
                             lead.isDnc
-                              ? 'bg-[#FEF2F2] text-[#991B1B] border-[#FCA5A5] dark:bg-[#450A0A] dark:text-[#FCA5A5] dark:border-[#991B1B]'
-                              : 'bg-[var(--wa-panel-alt)] text-[var(--wa-ink-muted)] border-[var(--wa-border-strong)] hover:text-[var(--wa-ink)]'
+                              ? 'bg-[#FEF2F2] text-[#991B1B] border-[#DC2626] dark:bg-[#450A0A] dark:text-[#FCA5A5] dark:border-[#F15C6D]'
+                              : 'bg-[var(--wa-panel)] text-[var(--wa-ink)] border-[var(--wa-border-strong)] hover:border-[var(--wa-border-ink)] hover:bg-[var(--wa-hover)]'
                           }`}
                         >
                           <Ban className="w-3 h-3" />
                           <span>{lead.isDnc ? 'DNC Active' : 'Allow'}</span>
                         </button>
                       </td>
-                    </tr>
+                    </motion.tr>
                   );
                 })}
               </tbody>
@@ -577,35 +588,43 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
       </div>
 
       {/* Lightweight Lead Outreach Profile Modal */}
+      <AnimatePresence>
       {(selectedLead || loadingDetail) && (
-        <div
+        <motion.div
+          initial={prefersReduced ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={prefersReduced ? undefined : { opacity: 0 }}
           className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
           onClick={() => setSelectedLead(null)}
         >
-          <div
-            className="w-full max-w-2xl max-h-[85vh] overflow-y-auto bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] rounded-[24px] p-6 shadow-2xl space-y-5"
+          <motion.div
+            initial={prefersReduced ? false : { opacity: 0, scale: 0.97, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={prefersReduced ? undefined : { opacity: 0, scale: 0.97, y: 8 }}
+            transition={SPRING_PRIMARY}
+            className="w-full max-w-2xl max-h-[85vh] overflow-y-auto bg-[var(--wa-panel)] border border-[var(--wa-border)] rounded-2xl p-6 shadow-2xl space-y-5"
             onClick={(e) => e.stopPropagation()}
           >
             {loadingDetail && !selectedLead ? (
               <div className="p-8 text-center text-xs text-[var(--wa-ink-muted)]">
-                Loading profile...
+                Loading profile…
               </div>
             ) : selectedLead ? (
               <>
                 <div className="flex items-start justify-between gap-3 border-b border-[var(--wa-border)] pb-4">
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="text-lg font-bold font-mono text-[var(--wa-ink)]">
+                      <h3 className="text-lg font-bold font-mono text-[var(--wa-ink)] tabular-nums">
                         +{selectedLead.phone}
                       </h3>
                       {selectedLead.displayName && (
-                        <span className="text-sm text-[var(--wa-ink-muted)]">
+                        <span dir="auto" className="text-sm text-[var(--wa-ink-muted)] bidi-plaintext">
                           ({selectedLead.displayName})
                         </span>
                       )}
                       <SpeedBadge speed={selectedLead.replySpeedClass} />
                     </div>
-                    <p className="text-xs text-[var(--wa-ink-muted)] mt-1">
+                    <p className="text-xs text-[var(--wa-ink-muted)] mt-1 tabular-nums">
                       Sent {selectedLead.totalSentCount} time(s) • Replies: {selectedLead.totalReplyCount}
                       {selectedLead.lastRepliedAt
                         ? ` • Last reply at ${formatHour(selectedLead.lastReplyHour)}`
@@ -619,7 +638,7 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
                       onClick={() => void handleToggleDnc(selectedLead, !selectedLead.isDnc)}
                       className={`px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer flex items-center gap-1.5 ${
                         selectedLead.isDnc
-                          ? 'bg-[#FEF2F2] text-[#991B1B] border-[#FCA5A5]'
+                          ? 'wa-alert-error'
                           : 'wa-pill-secondary'
                       }`}
                     >
@@ -649,7 +668,7 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
                           className="p-2.5 rounded-xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border)] text-xs"
                         >
                           <div className="text-[10px] text-[var(--wa-ink-muted)]">{k}</div>
-                          <div className="font-semibold text-[var(--wa-ink)] truncate">{v}</div>
+                          <div dir="auto" className="font-semibold text-[var(--wa-ink)] truncate bidi-plaintext">{v}</div>
                         </div>
                       ))}
                     </div>
@@ -660,48 +679,58 @@ export function MyLeadsPanel({ onCreateFollowUpCampaign }: MyLeadsPanelProps) {
 
                 {/* Campaign History */}
                 <div className="space-y-2">
-                  <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--wa-ink-muted)]">
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--wa-ink-muted)] tabular-nums">
                     Contacted Campaigns History ({selectedLead.logs.length})
                   </h4>
                   <div className="space-y-2.5">
-                    {selectedLead.logs.map((log) => (
-                      <div
-                        key={log.id}
-                        className="p-3.5 rounded-xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border)] space-y-2 text-xs"
-                      >
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <span className="font-semibold text-[var(--wa-ink)]">
-                            {log.campaignName} •{' '}
-                            <span className="text-[#008069] dark:text-[#25D366]">
-                              {log.variationTitle}
+                    {selectedLead.logs.map((log) => {
+                      const msgDir = detectTextDirection(log.resolvedMessage);
+                      const replyDir = log.replySnippet ? detectTextDirection(log.replySnippet) : 'ltr';
+                      return (
+                        <div
+                          key={log.id}
+                          className="p-3.5 rounded-xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border)] space-y-2 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="font-semibold text-[var(--wa-ink)]">
+                              {log.campaignName} •{' '}
+                              <span className="text-[#008069] dark:text-[#25D366]">
+                                {log.variationTitle}
+                              </span>
                             </span>
-                          </span>
-                          <span className="text-[11px] text-[var(--wa-ink-muted)]">
-                            {new Date(log.sentAt).toLocaleString()}
-                          </span>
-                        </div>
-                        <p className="text-[var(--wa-ink)] whitespace-pre-wrap bg-[var(--wa-panel)] p-2.5 rounded-lg border border-[var(--wa-border)]">
-                          {log.resolvedMessage}
-                        </p>
-                        {log.repliedAt && (
-                          <div className="flex items-center gap-2 text-[11px] text-[#008069] dark:text-[#25D366]">
-                            <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                            <span>
-                              Replied at {formatHour(log.replyHour)} (
-                              {formatReplyDelay(log.replyDelaySec)} after send)
-                              {log.replySnippet ? `: "${log.replySnippet}"` : ''}
+                            <span className="text-[11px] text-[var(--wa-ink-muted)] tabular-nums">
+                              {new Date(log.sentAt).toLocaleString()}
                             </span>
                           </div>
-                        )}
-                      </div>
-                    ))}
+                          <p
+                            dir={msgDir}
+                            className={`text-[var(--wa-ink)] whitespace-pre-wrap bg-[var(--wa-panel)] p-3 rounded-lg border border-[var(--wa-border)] bidi-plaintext ${
+                              msgDir === 'rtl' ? 'text-right' : 'text-left'
+                            }`}
+                          >
+                            {log.resolvedMessage}
+                          </p>
+                          {log.repliedAt && (
+                            <div className="flex items-start gap-2 text-[11px] text-[#008069] dark:text-[#25D366]">
+                              <MessageSquare className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                              <span dir={replyDir} className="bidi-plaintext tabular-nums">
+                                Replied at {formatHour(log.replyHour)} (
+                                {formatReplyDelay(log.replyDelaySec)} after send)
+                                {log.replySnippet ? `: "${log.replySnippet}"` : ''}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               </>
             ) : null}
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import {
   Send,
   Inbox,
@@ -10,20 +11,37 @@ import {
   Sun,
   Moon,
   ShieldCheck,
-  MessageCircle,
   BookUser,
 } from 'lucide-react';
 import { CsvAutomationAgent } from '@/components/CsvAutomationAgent';
-import { MyLeadsPanel } from '@/components/MyLeadsPanel';
-import { WhatsAppAgentTab } from '@/components/WhatsAppAgentTab';
-import { AiAutoReplySettings } from '@/components/AiAutoReplySettings';
-import { GroupSuiteManager } from '@/components/groups/GroupSuiteManager';
-import { OpenWaSessionsView } from '@/components/OpenWaSessionsView';
 import { LicenseGate, ClientLicenseStatus } from '@/components/LicenseGate';
 import { LicenseBadge } from '@/components/LicenseBadge';
 import { TermsModal } from '@/components/TermsModal';
 import { UpdateBanner } from '@/components/UpdateBanner';
 import { CsvParseResult } from '@/types/automation';
+import {
+  QuartLogoMark,
+  QuartPixelAccent,
+  SPRING_PRIMARY,
+} from '@/components/ui/MotionPrimitives';
+
+// Lazy-load onboarding and secondary workspace panels to keep cold startup fast & RAM lean
+const OnboardingFlow = React.lazy(() => import('@/components/OnboardingFlow'));
+const MyLeadsPanel = React.lazy(() =>
+  import('@/components/MyLeadsPanel').then((m) => ({ default: m.MyLeadsPanel }))
+);
+const WhatsAppAgentTab = React.lazy(() =>
+  import('@/components/WhatsAppAgentTab').then((m) => ({ default: m.WhatsAppAgentTab }))
+);
+const AiAutoReplySettings = React.lazy(() =>
+  import('@/components/AiAutoReplySettings').then((m) => ({ default: m.AiAutoReplySettings }))
+);
+const GroupSuiteManager = React.lazy(() =>
+  import('@/components/groups/GroupSuiteManager').then((m) => ({ default: m.GroupSuiteManager }))
+);
+const OpenWaSessionsView = React.lazy(() =>
+  import('@/components/OpenWaSessionsView').then((m) => ({ default: m.OpenWaSessionsView }))
+);
 
 type WorkspaceTab = 'automation' | 'leads' | 'inbox' | 'ai-reply' | 'groups' | 'sessions';
 
@@ -35,8 +53,8 @@ const NAV_ITEMS: Array<{
 }> = [
   {
     id: 'automation',
-    label: 'Bulk Sender',
-    subtitle: 'Excel & CSV Personalized Campaigns',
+    label: 'Campaigns',
+    subtitle: 'Excel & CSV Personalized Outreach',
     icon: Send,
   },
   {
@@ -65,8 +83,8 @@ const NAV_ITEMS: Array<{
   },
   {
     id: 'sessions',
-    label: 'Linked Devices',
-    subtitle: 'WhatsApp Sessions & QR Pairing',
+    label: 'Settings & Sync',
+    subtitle: 'WhatsApp Sessions & Gateway Sync',
     icon: Smartphone,
   },
 ];
@@ -78,10 +96,19 @@ function WorkspaceShell({
   licStatus: ClientLicenseStatus;
   refreshLic: () => Promise<void>;
 }) {
+  const prefersReduced = useReducedMotion();
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('automation');
   const [followUpDraft, setFollowUpDraft] = useState<CsvParseResult | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [termsOpen, setTermsOpen] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('whatsflow_onboarding_completed') !== 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [leadsCount, setLeadsCount] = useState<number | null>(null);
   const [gatewayHealth, setGatewayHealth] = useState<{
     status: 'connected' | 'reconnecting' | 'disconnected';
     connectedSessions: number;
@@ -139,6 +166,21 @@ function WorkspaceShell({
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    const fetchLeadsTotal = async () => {
+      try {
+        const res = await fetch('/api/whatsapp/leads?limit=1', { cache: 'no-store' });
+        const data = await res.json().catch(() => null);
+        if (active && data?.success && typeof data.total === 'number') {
+          setLeadsCount(data.total);
+        }
+      } catch { /* ignore */ }
+    };
+    void fetchLeadsTotal();
+    return () => { active = false; };
+  }, [activeTab]);
+
   const handleSelectTab = useCallback((tab: WorkspaceTab) => {
     setActiveTab(tab);
     void fetch('/api/telemetry', {
@@ -148,8 +190,7 @@ function WorkspaceShell({
     }).catch(() => {});
   }, []);
 
-  const toggleTheme = async () => {
-    const next = theme === 'dark' ? 'light' : 'dark';
+  const applyTheme = useCallback(async (next: 'light' | 'dark') => {
     setTheme(next);
     try {
       localStorage.setItem('wa_ui_theme', next);
@@ -161,69 +202,158 @@ function WorkspaceShell({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'set-theme', theme: next }),
     }).catch(() => {});
-  };
+  }, []);
 
-  const currentNav = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
+  const toggleTheme = () => applyTheme(theme === 'dark' ? 'light' : 'dark');
+
+  const handleFinishOnboarding = useCallback(() => {
+    try {
+      localStorage.setItem('whatsflow_onboarding_completed', 'true');
+    } catch { /* ignore */ }
+    setShowOnboarding(false);
+    setActiveTab('automation');
+  }, []);
+
   const dailySent = licStatus.usage?.dailySent ?? 0;
   const maxMsgs = licStatus.entitlements?.maxMessagesPerDay ?? licStatus.usage?.maxMessagesPerDay ?? 500;
-  const maxSessions = licStatus.entitlements?.maxSessions ?? licStatus.usage?.maxSessions ?? 3;
+  const daysLeft = licStatus.usage?.daysRemaining ?? licStatus.daysRemaining ?? 0;
 
   return (
     <div className="min-h-screen h-screen flex bg-[var(--wa-app-bg)] text-[var(--wa-ink)] overflow-hidden">
-      {/* Authentic WhatsApp Desktop Left Vertical Icon Rail */}
-      <aside className="w-16 shrink-0 bg-[var(--wa-panel)] border-r border-[var(--wa-border)] flex flex-col items-center justify-between py-4 select-none">
-        <div className="flex flex-col items-center gap-2.5 w-full">
-          {/* App Mark */}
-          <div
-            className="w-10 h-10 rounded-full bg-[#25D366] border border-[#111B21] text-[#111B21] flex items-center justify-center mb-2"
-            title="WhatsApp AI Sales Agent"
-          >
-            <MessageCircle className="w-5 h-5 fill-[#111B21]" />
+      {/* Warm Alabaster Left Navigation Rail */}
+      <aside className="w-[232px] shrink-0 bg-[var(--wa-rail)] border-r border-[var(--wa-border)] flex flex-col justify-between p-4 select-none">
+        <div className="space-y-5">
+          {/* Quart Brand Mark */}
+          <div className="flex items-center justify-between px-2 pt-1">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-[var(--wa-panel)] border border-[var(--wa-border)] flex items-center justify-center text-[var(--wa-ink)]">
+                <QuartLogoMark className="w-5 h-5" />
+              </div>
+              <div className="leading-tight">
+                <div className="font-mono text-xs font-semibold tracking-wider text-[var(--wa-ink)]">
+                  QUART
+                </div>
+                <div className="font-mono text-[10px] text-[var(--wa-ink-muted)]">
+                  // Outbox
+                </div>
+              </div>
+            </div>
           </div>
 
-          {/* Primary Navigation Icons */}
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleSelectTab(item.id)}
-                title={`${item.label} — ${item.subtitle}`}
-                className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                  isActive
-                    ? 'bg-[#E7FCE3] dark:bg-[#005C4B] border border-[#111B21] dark:border-[#00A884] text-[#111B21] dark:text-[#E9EDEF]'
-                    : 'text-[var(--wa-ink-muted)] hover:bg-[var(--wa-hover)] hover:text-[var(--wa-ink)]'
-                }`}
-              >
-                <Icon className="w-5 h-5" />
-              </button>
-            );
-          })}
+          {/* Primary Navigation List with Sliding Spring Pill */}
+          <nav className="space-y-1" aria-label="Primary navigation">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelectTab(item.id)}
+                  title={`${item.label} — ${item.subtitle}`}
+                  className={`relative w-full px-3 py-2.5 rounded-xl flex items-center justify-between gap-2 text-xs font-medium transition-colors cursor-pointer ${
+                    isActive
+                      ? 'text-[var(--quart-cta-ink)] font-semibold'
+                      : 'text-[var(--wa-ink)]/85 hover:text-[var(--wa-ink)] hover:bg-[var(--wa-hover)]'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId={prefersReduced ? undefined : 'activeNavPill'}
+                      transition={SPRING_PRIMARY}
+                      className="absolute inset-0 rounded-xl bg-[var(--quart-cta-bg)] shadow-sm"
+                    />
+                  )}
+                  <span className="relative z-10 flex items-center gap-2.5 min-w-0">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+
+                  <span className="relative z-10 flex items-center gap-1.5 shrink-0">
+                    {item.id === 'leads' && leadsCount !== null && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums ${
+                          isActive
+                            ? 'bg-white/15 text-[var(--quart-cta-ink)]'
+                            : 'bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] text-[var(--wa-ink)] font-semibold'
+                        }`}
+                      >
+                        {leadsCount.toLocaleString()}
+                      </span>
+                    )}
+                    {isActive && <QuartPixelAccent />}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
         </div>
 
-        {/* Bottom Utility Icons */}
-        <div className="flex flex-col items-center gap-2.5 w-full">
-          <button
-            type="button"
-            onClick={() => void toggleTheme()}
-            title={theme === 'dark' ? 'Switch to WhatsApp Light Mode' : 'Switch to WhatsApp Dark Mode'}
-            className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--wa-ink-muted)] hover:bg-[var(--wa-hover)] hover:text-[var(--wa-ink)] cursor-pointer transition-colors"
-          >
-            {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-          </button>
+        {/* Bottom Status Footer */}
+        <div className="space-y-3 pt-4 border-t border-[var(--wa-border)]">
+          <div className="px-2 space-y-1.5 text-[11px]">
+            <div className="flex items-center justify-between text-[var(--wa-ink-muted)]">
+              <span>WhatsApp</span>
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--wa-ink)]">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    gatewayHealth.status === 'connected'
+                      ? 'bg-[#25D366]'
+                      : gatewayHealth.status === 'reconnecting'
+                      ? 'bg-amber-500 animate-pulse'
+                      : 'bg-[#DC2626]'
+                  }`}
+                />
+                <span className="capitalize">{gatewayHealth.status}</span>
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[var(--wa-ink-muted)] tabular-nums">
+              <span>Quota</span>
+              <span className="font-mono text-[var(--wa-ink)]">
+                {dailySent.toLocaleString()} / {maxMsgs.toLocaleString()}
+              </span>
+            </div>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => setTermsOpen(true)}
-            title="Terms & Privacy Policy"
-            className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--wa-ink-muted)] hover:bg-[var(--wa-hover)] hover:text-[var(--wa-ink)] cursor-pointer transition-colors"
-          >
-            <ShieldCheck className="w-5 h-5" />
-          </button>
+          <div className="flex items-center justify-between gap-2 px-1">
+            <button
+              type="button"
+              onClick={() => void toggleTheme()}
+              title={theme === 'dark' ? 'Switch to Warm Alabaster' : 'Switch to Matte Charcoal'}
+              className="flex-1 px-3 py-1.5 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] text-[11px] font-medium text-[var(--wa-ink)] flex items-center justify-between gap-2 cursor-pointer hover:border-[var(--wa-border-ink)] transition-colors"
+            >
+              <span className="flex items-center gap-1.5">
+                {theme === 'dark' ? (
+                  <Moon className="w-3.5 h-3.5 text-[#1D63FF]" />
+                ) : (
+                  <Sun className="w-3.5 h-3.5 text-[#6B6A65]" />
+                )}
+                <span>Theme: {theme === 'dark' ? 'Dark' : 'Warm'}</span>
+              </span>
+              <span
+                className={`w-6 h-3.5 rounded-full p-0.5 border transition-colors flex items-center ${
+                  theme === 'dark'
+                    ? 'bg-[#1D63FF] border-[#1D63FF] justify-end'
+                    : 'bg-[var(--wa-panel-alt)] border-[var(--wa-border-strong)] justify-start'
+                }`}
+              >
+                <span
+                  className={`w-2.5 h-2.5 rounded-full ${
+                    theme === 'dark' ? 'bg-white' : 'bg-[var(--wa-ink)]'
+                  }`}
+                />
+              </span>
+            </button>
 
-          <LicenseBadge status={licStatus} onRefresh={refreshLic} compact />
+            <button
+              type="button"
+              onClick={() => setTermsOpen(true)}
+              title="Terms & Privacy Policy"
+              className="p-1.5 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)] cursor-pointer transition-colors"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -231,18 +361,19 @@ function WorkspaceShell({
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         <UpdateBanner />
 
-        {/* Slim WhatsApp Top Header Strip */}
-        <header className="h-14 shrink-0 bg-[var(--wa-cream)] border-b border-[var(--wa-border)] px-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <h1 className="text-[18px] font-normal tracking-tight text-[var(--wa-ink)] truncate">
-              {currentNav.label}
-            </h1>
-            <span className="hidden sm:inline text-xs text-[var(--wa-ink-muted)] truncate">
-              {currentNav.subtitle}
+        {/* Slim Editorial Top Bar */}
+        <header className="h-13 shrink-0 bg-[var(--wa-app-bg)] border-b border-[var(--wa-border)] px-6 py-2.5 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="font-mono text-xs font-bold tracking-wider text-[var(--wa-ink)] flex items-center gap-1">
+              QUART
+              <span className="w-1.5 h-1.5 rounded-[1px] bg-[#1D63FF] inline-block -mt-2" />
+            </span>
+            <span className="quart-eyebrow hidden sm:inline-flex">
+              WHATSAPP OUTREACH ENGINE
             </span>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => handleSelectTab('sessions')}
@@ -253,12 +384,12 @@ function WorkspaceShell({
                   ? `WhatsApp Server Reconnecting... ${gatewayHealth.lastError ? `(${gatewayHealth.lastError})` : ''}`
                   : `WhatsApp Server Disconnected ${gatewayHealth.lastError ? `(${gatewayHealth.lastError})` : ''}`
               }
-              className={`px-3 py-1 rounded-full text-xs font-medium border flex items-center gap-1.5 cursor-pointer transition-colors ${
+              className={`px-3 py-1 rounded-full text-xs font-medium border flex items-center gap-1.5 cursor-pointer transition-colors tabular-nums ${
                 gatewayHealth.status === 'connected'
-                  ? 'wa-alert-mint'
+                  ? 'bg-[#E7FFDB] text-[#143322] border-[#B7E4B0] dark:bg-[#133629] dark:text-[#7CE8A6] dark:border-[#1F5B44]'
                   : gatewayHealth.status === 'reconnecting'
                   ? 'wa-alert-warn'
-                  : 'bg-[#FEF2F2] text-[#991B1B] border-[#FCA5A5] dark:bg-[#450A0A] dark:text-[#FCA5A5] dark:border-[#991B1B]'
+                  : 'wa-alert-error'
               }`}
             >
               <span
@@ -270,80 +401,74 @@ function WorkspaceShell({
                     : 'bg-[#DC2626]'
                 }`}
               />
-              <span>
-                {gatewayHealth.status === 'connected'
-                  ? 'Connected'
-                  : gatewayHealth.status === 'reconnecting'
-                  ? 'Reconnecting'
-                  : 'Disconnected'}
+              <span className="capitalize">
+                {gatewayHealth.status}
+                {gatewayHealth.status === 'connected' && gatewayHealth.connectedSessions > 0
+                  ? ` · ${gatewayHealth.connectedSessions} active`
+                  : ''}
               </span>
-            </button>
-
-            <div className="hidden md:flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] text-xs text-[var(--wa-ink-muted)]">
-              <span>
-                Daily Quota:{' '}
-                <strong className="font-semibold text-[var(--wa-ink)]">
-                  {dailySent}/{maxMsgs}
-                </strong>
-              </span>
-              <span className="text-[var(--wa-border-strong)]">|</span>
-              <span>
-                Sessions:{' '}
-                <strong className="font-semibold text-[var(--wa-ink)]">{maxSessions}</strong>
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void toggleTheme()}
-              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              className="px-3.5 py-1.5 rounded-full wa-pill-secondary text-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              {theme === 'dark' ? (
-                <>
-                  <Sun className="w-3.5 h-3.5 text-[#00A884]" />
-                  <span>Light</span>
-                </>
-              ) : (
-                <>
-                  <Moon className="w-3.5 h-3.5 text-[#54656F]" />
-                  <span>Dark</span>
-                </>
-              )}
             </button>
 
             <LicenseBadge status={licStatus} onRefresh={refreshLic} />
+            <span className="hidden lg:inline-flex px-3 py-1 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] text-[11px] font-semibold text-[var(--wa-ink)] tabular-nums">
+              Subscription: {daysLeft} Days Left
+            </span>
           </div>
         </header>
 
         {/* Workspace Scroll Container */}
-        <main className="flex-1 overflow-y-auto p-5 md:p-7 bg-[var(--wa-cream)]">
-          <div className="max-w-7xl mx-auto">
+        <main className="flex-1 overflow-y-auto p-5 md:p-6 bg-[var(--wa-app-bg)]">
+          <div className="max-w-[1380px] mx-auto">
             {activeTab === 'automation' && (
               <CsvAutomationAgent
                 initialFollowUpDraft={followUpDraft}
                 onClearFollowUpDraft={() => setFollowUpDraft(null)}
+                gatewayStatus={gatewayHealth.status}
               />
             )}
-            {activeTab === 'leads' && (
-              <MyLeadsPanel
-                onCreateFollowUpCampaign={(draft) => {
-                  setFollowUpDraft(draft);
-                  handleSelectTab('automation');
-                }}
-              />
-            )}
-            {activeTab === 'inbox' && <WhatsAppAgentTab />}
-            {activeTab === 'ai-reply' && <AiAutoReplySettings />}
-            {activeTab === 'groups' && (
-              <GroupSuiteManager onImportToAutomation={() => handleSelectTab('automation')} />
-            )}
-            {activeTab === 'sessions' && <OpenWaSessionsView />}
+            <React.Suspense
+              fallback={
+                <div className="wa-card p-8 text-center text-xs font-mono text-[var(--wa-ink-muted)]">
+                  Loading workspace module…
+                </div>
+              }
+            >
+              {activeTab === 'leads' && (
+                <MyLeadsPanel
+                  onCreateFollowUpCampaign={(draft) => {
+                    setFollowUpDraft(draft);
+                    handleSelectTab('automation');
+                  }}
+                />
+              )}
+              {activeTab === 'inbox' && <WhatsAppAgentTab />}
+              {activeTab === 'ai-reply' && <AiAutoReplySettings />}
+              {activeTab === 'groups' && (
+                <GroupSuiteManager onImportToAutomation={() => handleSelectTab('automation')} />
+              )}
+              {activeTab === 'sessions' && <OpenWaSessionsView />}
+            </React.Suspense>
           </div>
         </main>
       </div>
 
       <TermsModal open={termsOpen} onClose={() => setTermsOpen(false)} />
+
+      <AnimatePresence>
+        {showOnboarding && (
+          <React.Suspense fallback={null}>
+            <OnboardingFlow
+              theme={theme}
+              onSelectTheme={(next) => {
+                void applyTheme(next);
+              }}
+              licStatus={licStatus}
+              onComplete={handleFinishOnboarding}
+              onSkip={handleFinishOnboarding}
+            />
+          </React.Suspense>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

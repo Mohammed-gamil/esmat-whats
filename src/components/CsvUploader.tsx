@@ -13,7 +13,7 @@ import {
   Layers,
 } from 'lucide-react';
 import { CsvParseResult } from '@/types/automation';
-import { parseCsv, parseFileBuffer, parseExcelBuffer, SAMPLE_CSV_DATASETS } from '@/lib/csv-parser';
+import { parseCsv, parseFileBufferAsync, SAMPLE_CSV_DATASETS } from '@/lib/csv-core';
 
 interface CsvUploaderProps {
   parseResult: CsvParseResult | null;
@@ -39,17 +39,30 @@ export function CsvUploader({
     setIsProcessing(true);
 
     const reader = new FileReader();
-    reader.onload = (e) => {
-      const buffer = e.target?.result as ArrayBuffer;
-      const result = parseFileBuffer(buffer, file.name);
-      onCsvParsed(result);
-      setIsProcessing(false);
-      if (result.totalRows > 0) {
-        void fetch('/api/telemetry', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ event: 'csv_import' }),
-        }).catch(() => {});
+    reader.onload = async (e) => {
+      try {
+        const buffer = e.target?.result as ArrayBuffer;
+        const result = await parseFileBufferAsync(buffer, file.name);
+        onCsvParsed(result);
+        if (result.totalRows > 0) {
+          void fetch('/api/telemetry', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ event: 'csv_import' }),
+          }).catch(() => {});
+        }
+      } catch {
+        onCsvParsed({
+          headers: [],
+          recipientColumn: null,
+          rows: [],
+          totalRows: 0,
+          validRowsCount: 0,
+          errors: ['Failed to parse uploaded spreadsheet. Please check the file format.'],
+          filename: file.name,
+        });
+      } finally {
+        setIsProcessing(false);
       }
     };
 
@@ -69,12 +82,19 @@ export function CsvUploader({
     reader.readAsArrayBuffer(file);
   };
 
-  const handleSheetChange = (sheetName: string) => {
+  const handleSheetChange = async (sheetName: string) => {
     if (!parseResult || !parseResult.rawBuffer || !parseResult.filename) return;
     setIsProcessing(true);
-    const updated = parseFileBuffer(parseResult.rawBuffer, parseResult.filename, sheetName);
-    onCsvParsed(updated);
-    setIsProcessing(false);
+    try {
+      const updated = await parseFileBufferAsync(
+        parseResult.rawBuffer,
+        parseResult.filename,
+        sheetName
+      );
+      onCsvParsed(updated);
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   const handleDrop = (e: React.DragEvent) => {

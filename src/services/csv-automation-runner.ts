@@ -684,7 +684,8 @@ export class CsvAutomationRunner {
 
     const quotaCheck = await enforceDailyMessageQuota();
     const skipUnactivatedInTest =
-      process.env.NODE_ENV === 'test' && quotaCheck.code === 'UNACTIVATED';
+      process.env.NODE_ENV === 'test' &&
+      (quotaCheck.code === 'UNACTIVATED' || quotaCheck.code === 'NO_LEASE');
     if (!quotaCheck.allowed && !skipUnactivatedInTest) {
       return {
         allowed: false,
@@ -930,10 +931,13 @@ export class CsvAutomationRunner {
     await this.loadState();
 
     // Sync subscription days & message quota with server before starting campaign
-    await syncLicenseAndUsageWithServer({ force: true }).catch(() => {});
+    if (process.env.NODE_ENV !== 'test') {
+      await syncLicenseAndUsageWithServer({ force: true }).catch(() => {});
+    }
     const preflightQuota = await enforceDailyMessageQuota();
     const skipUnactivatedInTest =
-      process.env.NODE_ENV === 'test' && preflightQuota.code === 'UNACTIVATED';
+      process.env.NODE_ENV === 'test' &&
+      (preflightQuota.code === 'UNACTIVATED' || preflightQuota.code === 'NO_LEASE');
     if (!preflightQuota.allowed && !skipUnactivatedInTest) {
       throw new Error(preflightQuota.error || 'Subscription limit reached or expired.');
     }
@@ -1045,7 +1049,9 @@ export class CsvAutomationRunner {
     this.state.delayKind = undefined;
     this.addLog('warning', '⏸️ Server automation paused. Background worker halted.');
     await this.persistState();
-    void syncLicenseAndUsageWithServer({ force: true }).catch(() => {});
+    if (process.env.NODE_ENV !== 'test') {
+      void syncLicenseAndUsageWithServer({ force: true }).catch(() => {});
+    }
     void trackEvent('campaign_finished', {
       status: 'paused',
       recordStopPoint: true,
@@ -1123,7 +1129,9 @@ export class CsvAutomationRunner {
     this.syncCounts();
     this.addLog('warning', '⏹️ Automation stopped by user.');
     await this.persistState();
-    void syncLicenseAndUsageWithServer({ force: true }).catch(() => {});
+    if (process.env.NODE_ENV !== 'test') {
+      void syncLicenseAndUsageWithServer({ force: true }).catch(() => {});
+    }
     void trackEvent('campaign_finished', {
       status: 'stopped',
       recordStopPoint: true,
@@ -1557,7 +1565,9 @@ export class CsvAutomationRunner {
           : `🎉 Bulk automation completed successfully! ${finalSent} message(s) delivered${skippedDnc > 0 ? `, ${skippedDnc} skipped (DNC)` : ''}.`
       );
       await this.persistState();
-      void syncLicenseAndUsageWithServer({ force: true }).catch(() => {});
+      if (process.env.NODE_ENV !== 'test') {
+        void syncLicenseAndUsageWithServer({ force: true }).catch(() => {});
+      }
       void trackEvent('campaign_finished', { status: 'completed' });
     }
     } catch (err: any) {

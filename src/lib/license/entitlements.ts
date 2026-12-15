@@ -94,11 +94,22 @@ export async function syncLicenseAndUsageWithServer(options?: {
       const res = await syncLicenseOnlineWithUsage(deltaToSend, batchId);
 
       if (res.synced && !res.offline) {
-        const quotaDate = res.usage?.quotaDate || new Date(res.serverTimeMs).toISOString().slice(0, 10);
-        const serverDailyUsed = res.usage?.dailyUsed ?? 0;
+        const hasServerUsage = Boolean(res.usage);
+        const quotaDate =
+          res.usage?.quotaDate ||
+          syncRow?.quotaDate ||
+          new Date(res.serverTimeMs).toISOString().slice(0, 10);
+        const serverDailyUsed = hasServerUsage
+          ? res.usage!.dailyUsed
+          : Math.max(0, syncRow?.serverDailyUsed || 0);
         const serverDailyLimit =
-          res.usage?.maxMessagesPerDay ?? res.status.entitlements?.maxMessagesPerDay ?? 500;
-        const serverTotalUsed = res.usage?.totalUsed ?? 0;
+          res.usage?.maxMessagesPerDay ??
+          res.status.entitlements?.maxMessagesPerDay ??
+          syncRow?.serverDailyLimit ??
+          500;
+        const serverTotalUsed = hasServerUsage
+          ? res.usage!.totalUsed
+          : Math.max(0, syncRow?.serverTotalUsed || 0);
         const serverExpiresAt =
           res.expiresAt && !isNaN(Date.parse(res.expiresAt)) ? new Date(res.expiresAt) : null;
 
@@ -110,8 +121,7 @@ export async function syncLicenseAndUsageWithServer(options?: {
               serverDailyUsed,
               serverDailyLimit,
               serverTotalUsed,
-              pendingUsageDelta: 0,
-              pendingBatchId: '',
+              ...(hasServerUsage ? { pendingUsageDelta: 0, pendingBatchId: '' } : {}),
               serverExpiresAt,
               serverDaysRemaining: res.daysRemaining,
               serverTimeMs: BigInt(Math.max(0, Math.floor(res.serverTimeMs))),
@@ -124,8 +134,8 @@ export async function syncLicenseAndUsageWithServer(options?: {
               serverDailyUsed,
               serverDailyLimit,
               serverTotalUsed,
-              pendingUsageDelta: 0,
-              pendingBatchId: '',
+              pendingUsageDelta: hasServerUsage ? 0 : deltaToSend,
+              pendingBatchId: hasServerUsage ? '' : batchId,
               serverExpiresAt,
               serverDaysRemaining: res.daysRemaining,
               serverTimeMs: BigInt(Math.max(0, Math.floor(res.serverTimeMs))),
@@ -135,13 +145,15 @@ export async function syncLicenseAndUsageWithServer(options?: {
           })
           .catch(() => {});
 
-        await prisma.systemSetting
-          .upsert({
-            where: { id: 'default' },
-            update: { dailySentCount: serverDailyUsed, dailySentDate: quotaDate },
-            create: { id: 'default', dailySentCount: serverDailyUsed, dailySentDate: quotaDate },
-          })
-          .catch(() => {});
+        if (hasServerUsage) {
+          await prisma.systemSetting
+            .upsert({
+              where: { id: 'default' },
+              update: { dailySentCount: serverDailyUsed, dailySentDate: quotaDate },
+              create: { id: 'default', dailySentCount: serverDailyUsed, dailySentDate: quotaDate },
+            })
+            .catch(() => {});
+        }
       }
 
       return { synced: res.synced, offline: res.offline, status: res.status };
@@ -188,7 +200,7 @@ export async function getDailyUsageSnapshot(): Promise<DailyUsageSnapshot> {
   let daysRemaining = lic.daysRemaining ?? (lic.valid ? 30 : 0);
   if (lic.isMaster) {
     daysRemaining = 99999;
-  } else if (syncRow?.serverExpiresAt) {
+  } else if (syncRow?.serverExpiresAt && syncRow.serverExpiresAt.getTime() > 0) {
     daysRemaining = Math.max(
       0,
       Math.ceil((syncRow.serverExpiresAt.getTime() - effectiveNowMs) / 86_400_000)
@@ -198,8 +210,8 @@ export async function getDailyUsageSnapshot(): Promise<DailyUsageSnapshot> {
   let hardStopReason: string | null = null;
   if (!lic.valid) {
     hardStopReason = lic.code || 'INVALID_LICENSE';
-  } else if (syncRow?.hardStopReason === 'REVOKED' || syncRow?.hardStopReason === 'EXPIRED') {
-    hardStopReason = syncRow.hardStopReason;
+  } else if (syncRow?.hardStopReason === 'EXPIRED') {
+    hardStopReason = 'EXPIRED';
   } else if (!lic.isMaster && (daysRemaining <= 0 || (typeof lic.daysRemaining === 'number' && lic.daysRemaining <= 0))) {
     hardStopReason = 'EXPIRED';
   } else if (dailySent >= maxMessagesPerDay) {

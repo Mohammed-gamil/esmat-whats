@@ -101,23 +101,23 @@ export function LicenseBadge({ status, onRefresh, compact = false }: LicenseBadg
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className={`px-3.5 py-1.5 rounded-full text-xs font-medium border flex items-center gap-1.5 cursor-pointer transition-colors ${
+          className={`px-3 py-1 rounded-full text-xs font-medium border flex items-center gap-1.5 cursor-pointer transition-colors tabular-nums ${
             isExpiringSoon
-              ? 'bg-[#FFFBEB] text-[#92400E] border-[#D97706] dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/35'
-              : 'bg-[#E7FCE3] hover:bg-[#D9FDD3] text-[#111B21] border-[#111B21] dark:bg-[#005C4B] dark:text-[#E9EDEF] dark:border-[#00A884]/50'
+              ? 'wa-alert-warn'
+              : 'bg-[var(--wa-panel)] hover:bg-[var(--wa-panel-alt)] text-[var(--wa-ink)] border-[var(--wa-border-strong)]'
           }`}
           title="View license & quota details"
         >
-          <ShieldCheck className="w-3.5 h-3.5 text-[#008069] dark:text-[#25D366]" />
+          <ShieldCheck className="w-3.5 h-3.5 text-[#1D63FF]" />
           <span>
-            {status.plan || 'Pro'} • {days}d
+            {status.plan || 'Pro'} · {days}d
           </span>
         </button>
       )}
 
       {open && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] rounded-[24px] p-6 shadow-xl space-y-4">
+          <div className="w-full max-w-md bg-[var(--wa-panel)] border border-[var(--wa-border)] rounded-2xl p-6 shadow-xl space-y-4 tabular-nums">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-full bg-[#25D366] text-[#111B21] flex items-center justify-center">

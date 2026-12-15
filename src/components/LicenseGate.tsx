@@ -9,8 +9,6 @@ import {
   Loader2,
   AlertTriangle,
   RefreshCw,
-  Server,
-  ChevronDown,
   Lock,
   MessageCircle,
   ExternalLink,
@@ -68,8 +66,6 @@ export function LicenseGate({ children }: LicenseGateProps) {
   const [loading, setLoading] = useState(true);
   const [activating, setActivating] = useState(false);
   const [licenseKey, setLicenseKey] = useState('');
-  const [serverUrl, setServerUrl] = useState('');
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [termsModalOpen, setTermsModalOpen] = useState(false);
   const [termsTab, setTermsTab] = useState<'terms' | 'privacy'>('terms');
@@ -111,9 +107,6 @@ export function LicenseGate({ children }: LicenseGateProps) {
       const data = await res.json();
       setStatus(data);
       applyThemeFromStatus(data.uiTheme);
-      if (data.serverUrl && !serverUrl) {
-        setServerUrl(data.serverUrl);
-      }
     } catch {
       setStatus({
         valid: false,
@@ -124,7 +117,7 @@ export function LicenseGate({ children }: LicenseGateProps) {
     } finally {
       setLoading(false);
     }
-  }, [applyThemeFromStatus, serverUrl]);
+  }, [applyThemeFromStatus]);
 
   useEffect(() => {
     void fetchStatus();
@@ -152,7 +145,6 @@ export function LicenseGate({ children }: LicenseGateProps) {
         body: JSON.stringify({
           action: 'activate',
           licenseKey: licenseKey.trim(),
-          serverUrl: serverUrl.trim() || undefined,
           termsAccepted: true,
         }),
       });
@@ -394,13 +386,6 @@ export function LicenseGate({ children }: LicenseGateProps) {
 
             {/* Right Column: License Form */}
             <form onSubmit={handleActivate} className="md:col-span-6 space-y-4">
-              {status?.error && status.code !== 'UNACTIVATED' && (
-                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/30 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                  <span>{status.error}</span>
-                </div>
-              )}
-
               <div>
                 <label className="block text-xs font-semibold text-[var(--wa-ink)] mb-1.5">
                   License Key
@@ -412,7 +397,7 @@ export function LicenseGate({ children }: LicenseGateProps) {
                     value={licenseKey}
                     onChange={(e) => setLicenseKey(e.target.value)}
                     placeholder="WA-XXXX-XXXX-XXXX"
-                    className="w-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] rounded-xl pl-10 pr-3.5 py-2.5 text-sm font-mono uppercase text-[var(--wa-ink)] placeholder:text-[var(--wa-ink-muted)] focus:outline-none focus:border-[#008069]"
+                    className="w-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] rounded-xl pl-10 pr-3.5 py-2.5 text-sm font-mono uppercase text-[var(--wa-ink)] placeholder:text-[var(--wa-ink-muted)] focus:outline-none focus:border-[var(--quart-accent)]"
                     required
                   />
                 </div>
@@ -452,36 +437,17 @@ export function LicenseGate({ children }: LicenseGateProps) {
                 </span>
               </label>
 
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setShowAdvanced((v) => !v)}
-                  className="text-[11px] text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)] flex items-center gap-1 cursor-pointer"
-                >
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform ${showAdvanced ? 'rotate-180' : ''}`}
-                  />
-                  License Server URL
-                </button>
-                {showAdvanced && (
-                  <div className="mt-2 relative">
-                    <Server className="w-3.5 h-3.5 text-[var(--wa-ink-muted)] absolute left-3 top-3" />
-                    <input
-                      type="url"
-                      value={serverUrl}
-                      onChange={(e) => setServerUrl(e.target.value)}
-                      placeholder="https://whatsapp-agent-license-server.vercel.app"
-                      className="w-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] rounded-xl pl-9 pr-3 py-2 text-xs text-[var(--wa-ink)] focus:outline-none focus:border-[#008069]"
-                    />
+              {(() => {
+                const displayError =
+                  errorMsg || (status?.error && status.code !== 'UNACTIVATED' ? status.error : '');
+                if (!displayError) return null;
+                return (
+                  <div className="p-3 rounded-xl wa-alert-error text-xs flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{displayError}</span>
                   </div>
-                )}
-              </div>
-
-              {errorMsg && (
-                <div className="p-2.5 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-xs text-[#EA0038] dark:text-red-300">
-                  {errorMsg}
-                </div>
-              )}
+                );
+              })()}
 
               <button
                 type="submit"

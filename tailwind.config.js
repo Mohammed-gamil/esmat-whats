@@ -19,8 +19,9 @@ module.exports = {
           DEFAULT: "#25D366",
           teal: "#008069",
           dark: "#075E54",
-          light: "#E7FCE3",
+          light: "#E7FFDB",
         },
+        quart: "#1D63FF",
         ink: {
           DEFAULT: "var(--wa-ink)",
           secondary: "var(--wa-ink-muted)",
@@ -28,10 +29,11 @@ module.exports = {
         },
       },
       fontFamily: {
-        sans: ["Segoe UI", "Helvetica Neue", "system-ui", "-apple-system", "BlinkMacSystemFont", "Roboto", "sans-serif"],
+        serif: ['"Instrument Serif"', '"Amiri"', "Georgia", "serif"],
+        sans: ['"Inter"', '"IBM Plex Sans Arabic"', "system-ui", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "sans-serif"],
+        mono: ['"JetBrains Mono"', "ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
       },
     },
   },
   plugins: [],
 };
-

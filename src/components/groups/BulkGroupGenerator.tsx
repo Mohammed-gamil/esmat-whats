@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { OpenWaSessionDto } from '@/types/openwa-session';
 import { formatWhatsAppPhone } from '@/lib/phone-formatter';
-import { parseCsv } from '@/lib/csv-parser';
+import { parseCsv } from '@/lib/csv-core';
 import { CountryCodeSelector } from '@/components/CountryCodeSelector';
 import { AUTO_COUNTRY_CODE } from '@/lib/country-codes';
 

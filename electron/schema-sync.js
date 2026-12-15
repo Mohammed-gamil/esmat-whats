@@ -16,6 +16,7 @@ const path = require('path');
 
 function findDatabaseTemplate(resourceRoot, fallbackRoot) {
   const candidates = [
+    path.join(resourceRoot, 'backend', 'prisma', 'dev.db'),
     path.join(resourceRoot, 'standalone', 'prisma', 'dev.db'),
     path.join(resourceRoot, 'prisma', 'dev.db'),
     path.join(fallbackRoot || path.join(__dirname, '..'), 'prisma', 'dev.db'),

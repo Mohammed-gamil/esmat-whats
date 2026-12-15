@@ -46,7 +46,7 @@ export function CountryCodeSelector({
             type="button"
             disabled={disabled}
             onClick={() => setCustomMode((prev) => !prev)}
-            className="text-xs wa-link cursor-pointer disabled:opacity-40"
+            className="text-xs wa-link cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-40"
           >
             {customMode ? 'World List' : 'Custom Code'}
           </button>
@@ -58,7 +58,7 @@ export function CountryCodeSelector({
           value={isKnownPreset ? (normalized === AUTO_COUNTRY_CODE ? AUTO_COUNTRY_CODE : value) : allowAuto ? AUTO_COUNTRY_CODE : '20'}
           onChange={(e) => onChange(e.target.value)}
           disabled={disabled}
-          className="w-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] text-[var(--wa-ink)] text-xs rounded-xl px-3 py-2 focus:outline-none focus:border-[#008069] disabled:opacity-50"
+          className="w-full bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] text-[var(--wa-ink)] text-xs rounded-xl px-3 py-2 focus:border-[var(--quart-accent)] disabled:opacity-50"
         >
           {allowAuto && (
             <option value={AUTO_COUNTRY_CODE}>Auto-Detect (All World Keys)</option>
@@ -82,7 +82,7 @@ export function CountryCodeSelector({
             disabled={disabled}
             placeholder="e.g. 20, 1, 44, 966"
             maxLength={4}
-            className="w-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] text-[var(--wa-ink)] text-xs rounded-xl px-3 py-2 font-mono focus:outline-none focus:border-[#008069] disabled:opacity-50"
+            className="w-full bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] text-[var(--wa-ink)] text-xs rounded-xl px-3 py-2 font-mono focus:border-[var(--quart-accent)] disabled:opacity-50"
           />
           {compact && (
             <button
@@ -98,7 +98,7 @@ export function CountryCodeSelector({
       )}
 
       {helperText && (
-        <p className="text-[10px] text-white/45 font-mono">{helperText}</p>
+        <p className="text-[11px] text-[var(--wa-ink-muted)]">{helperText}</p>
       )}
     </div>
   );

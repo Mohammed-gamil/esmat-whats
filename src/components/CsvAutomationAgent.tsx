@@ -2,18 +2,18 @@
 
 import React, { useState, useCallback } from 'react';
 import {
-  Clock,
-  Layers,
-  Users,
-  Code2,
   ShieldCheck,
   CheckCircle2,
   AlertTriangle,
   Ban,
   RefreshCw,
   Trash2,
+  Check,
+  Upload,
+  Bookmark,
 } from 'lucide-react';
 import {
+  AutomationExecutionState,
   CsvParseResult,
   DelaySettings,
   MessageVariation,
@@ -26,7 +26,9 @@ import { MessageBuilderSection } from './MessageBuilderSection';
 import { DelaySettingsSection } from './DelaySettingsSection';
 import { AutomationMonitorSection } from './AutomationMonitorSection';
 import { CampaignOverlapPanel } from './CampaignOverlapPanel';
-import { parseCsv, SAMPLE_CSV_DATASETS } from '@/lib/csv-parser';
+import { CampaignRightRail, VariationInsightItem } from './CampaignRightRail';
+import { SmoothAccordion } from './ui/MotionPrimitives';
+import { parseCsv, SAMPLE_CSV_DATASETS } from '@/lib/csv-core';
 import { formatWhatsAppPhone } from '@/lib/phone-formatter';
 import {
   AUTO_COUNTRY_CODE,
@@ -74,37 +76,44 @@ interface NumberVerifySummary {
   dncCount: number;
 }
 
-function formatCompactDelay(delaySettings: DelaySettings): string {
-  const min = delaySettings.minDelaySeconds ?? delaySettings.delaySeconds ?? 30;
-  const max = delaySettings.maxDelaySeconds ?? min;
-  const fmt = (sec: number) => {
-    const r = Math.round(sec);
-    if (r < 60) return `${r}s`;
-    const mins = Math.floor(r / 60);
-    const rem = r % 60;
-    if (rem === 0) return `${mins}m`;
-    const decimalMins = Math.round((r / 60) * 10) / 10;
-    return `${decimalMins}m`;
-  };
-  if (min === max) return fmt(min);
-  return `${fmt(min)}–${fmt(max)}`;
-}
-
 interface CsvAutomationAgentProps {
   initialFollowUpDraft?: CsvParseResult | null;
   onClearFollowUpDraft?: () => void;
+  gatewayStatus?: 'connected' | 'reconnecting' | 'disconnected';
 }
 
 export function CsvAutomationAgent({
   initialFollowUpDraft,
   onClearFollowUpDraft,
+  gatewayStatus = 'connected',
 }: CsvAutomationAgentProps = {}) {
   const initialParse = parseCsv(DEFAULT_B2B_CSV, 'b2b_outreach_sample.csv');
 
   const [parseResult, setParseResult] = useState<CsvParseResult | null>(initialParse);
+  const [campaignTitle, setCampaignTitle] = useState<string>('');
   const [followUpBanner, setFollowUpBanner] = useState<string | null>(null);
   const [overlapEnabled, setOverlapEnabled] = useState<boolean>(false);
   const [overlapSkippedPhones, setOverlapSkippedPhones] = useState<Set<string>>(new Set());
+  const [showDataSourcePanel, setShowDataSourcePanel] = useState<boolean>(false);
+  const [showTemplatesPanel, setShowTemplatesPanel] = useState<boolean>(false);
+  const [showVerifierPanel, setShowVerifierPanel] = useState<boolean>(false);
+  const [activeVariationIndex, setActiveVariationIndex] = useState<number>(0);
+  const [previewRowIndex, setPreviewRowIndex] = useState<number>(0);
+  const [spinSeed, setSpinSeed] = useState<number>(0);
+  const [dirOverride, setDirOverride] = useState<'auto' | 'rtl' | 'ltr'>('auto');
+  const [liveExecutionState, setLiveExecutionState] = useState<AutomationExecutionState>({
+    status: 'idle',
+    currentIndex: 0,
+    totalRecipients: 0,
+    sentCount: 0,
+    failedCount: 0,
+    remainingSecondsForNext: 0,
+    queue: [],
+    logs: [],
+  });
+  const [liveVariationStats, setLiveVariationStats] = useState<VariationInsightItem[]>([]);
+  const [liveBestTimeLabel, setLiveBestTimeLabel] = useState<string | null>(null);
+
   const [variations, setVariations] = useState<MessageVariation[]>(DEFAULT_VARIATIONS);
   const [delaySettings, setDelaySettings] = useState<DelaySettings>({
     delaySeconds: 15,
@@ -203,7 +212,6 @@ export function CsvAutomationAgent({
       }
     } catch {}
 
-    // If user hasn't saved a country code locally yet, pick up workspace default from llm-settings
     if (!savedCountryCode) {
       fetch('/api/whatsapp/llm-settings', { cache: 'no-store' })
         .then((r) => r.json())
@@ -302,6 +310,7 @@ export function CsvAutomationAgent({
     setVerifySummary(null);
     setVerifyResults([]);
     setVerifyError(null);
+    setPreviewRowIndex(0);
     applyCountryAutoDetection(next);
   };
 
@@ -429,14 +438,22 @@ export function CsvAutomationAgent({
     return st === 'ready' || st === 'working' || st === 'connected' || st === 'authenticated';
   }).length;
 
-  const scrollToStep = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
+  const handleInsightsChange = useCallback(
+    (stats: VariationInsightItem[], bestTime: string | null) => {
+      setLiveVariationStats(stats);
+      setLiveBestTimeLabel(bestTime);
+    },
+    []
+  );
+
+  const resolvedCampaignName =
+    campaignTitle.trim() || parseResult?.filename || 'New Outreach Campaign';
+  const activeVariation = variations[activeVariationIndex] || variations[0];
 
   return (
-    <div className="space-y-5 max-w-6xl mx-auto pb-12">
+    <div className="pb-12">
       {followUpBanner && (
-        <div className="p-3.5 rounded-2xl wa-alert-mint text-xs flex items-center justify-between gap-3">
+        <div className="mb-4 p-3.5 rounded-2xl wa-alert-mint text-xs flex items-center justify-between gap-3">
           <span>
             <strong>Follow-up Draft Ready:</strong> {followUpBanner}
           </span>
@@ -449,273 +466,375 @@ export function CsvAutomationAgent({
           </button>
         </div>
       )}
-      {/* Authentic WhatsApp Numbered Stepper */}
-      <nav
-        aria-label="Campaign setup steps"
-        className="wa-card px-5 py-3.5 flex items-center gap-2 overflow-x-auto"
-      >
-        {[
-          { id: 'step-csv-upload', num: '1', label: 'Contacts' },
-          { id: 'step-saved-templates', num: '2', label: 'Templates' },
-          { id: 'step-message-builder', num: '3', label: 'Message' },
-          { id: 'step-delay-control', num: '4', label: 'Pacing & Session' },
-          { id: 'step-automation-monitor', num: '5', label: 'Launch' },
-        ].map((step, idx, arr) => (
-          <React.Fragment key={step.id}>
-            <button
-              type="button"
-              onClick={() => scrollToStep(step.id)}
-              className="px-2.5 py-1.5 rounded-full text-xs font-medium text-[var(--wa-ink)] hover:bg-[var(--wa-panel-alt)] transition-colors flex items-center gap-2 whitespace-nowrap cursor-pointer"
-            >
-              <span className="w-6 h-6 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] text-[var(--wa-ink)] text-[11px] font-semibold flex items-center justify-center">
-                {step.num}
-              </span>
-              <span>{step.label}</span>
-            </button>
-            {idx < arr.length - 1 && (
-              <span className="w-4 h-[1px] bg-[var(--wa-border-strong)] shrink-0" aria-hidden="true" />
-            )}
-          </React.Fragment>
-        ))}
-        <div className="ml-auto flex items-center gap-2 pl-3 shrink-0 text-xs">
-          <span
-            className={`w-2 h-2 rounded-full ${
-              connectedSessionsCount > 0 ? 'bg-[#25D366]' : 'bg-[#D97706]'
-            }`}
-          />
-          <span className="text-[var(--wa-ink-muted)] font-medium">
-            {connectedSessionsCount > 0
-              ? `${connectedSessionsCount} session ready`
-              : 'No active session'}
+
+      {/* Editorial Workspace Header */}
+      <div className="mb-5 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div className="space-y-2">
+          <span className="quart-eyebrow">CAMPAIGN WORKSPACE // NEW BATCH</span>
+          <h1 className="quart-heading text-3xl sm:text-[34px] text-[var(--wa-ink)]">
+            Launch New Campaign
+          </h1>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap text-xs text-[var(--wa-ink-muted)] tabular-nums">
+          <span className="px-3 py-1 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)]">
+            <strong className="text-[var(--wa-ink)]">{activeRecipientsCount}</strong> recipients
           </span>
-        </div>
-      </nav>
-
-      {/* Unified 4-Column Summary Card */}
-      <div className="wa-card overflow-hidden grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--wa-border)]">
-        <div className="p-5 flex items-center justify-between">
-          <div>
-            <span className="text-xs text-[var(--wa-ink-muted)] block">Recipients</span>
-            <span className="text-2xl font-normal text-[var(--wa-ink)] mt-1 block">
-              {activeRecipientsCount}
-            </span>
-          </div>
-          <div className="w-9 h-9 rounded-full bg-[#E7FCE3] dark:bg-[#005C4B] border border-[var(--wa-border-ink)] flex items-center justify-center text-[#008069] dark:text-[#25D366]">
-            <Users className="w-4 h-4" />
-          </div>
-        </div>
-
-        <div className="p-5 flex items-center justify-between">
-          <div>
-            <span className="text-xs text-[var(--wa-ink-muted)] block">Variables</span>
-            <span className="text-2xl font-normal text-[var(--wa-ink)] mt-1 block">
-              {detectedHeadersCount}
-            </span>
-          </div>
-          <div className="w-9 h-9 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] flex items-center justify-center text-[var(--wa-ink)]">
-            <Code2 className="w-4 h-4" />
-          </div>
-        </div>
-
-        <div className="p-5 flex items-center justify-between">
-          <div>
-            <span className="text-xs text-[var(--wa-ink-muted)] block">Variations</span>
-            <span className="text-2xl font-normal text-[var(--wa-ink)] mt-1 block">
-              {variations.length}
-            </span>
-          </div>
-          <div className="w-9 h-9 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] flex items-center justify-center text-[var(--wa-ink)]">
-            <Layers className="w-4 h-4" />
-          </div>
-        </div>
-
-        <div className="p-5 flex items-center justify-between">
-          <div>
-            <span className="text-xs text-[var(--wa-ink-muted)] block">Pacing delay</span>
-            <span className="text-2xl font-normal text-[var(--wa-ink)] mt-1 block">
-              {formatCompactDelay(delaySettings)}
-            </span>
-          </div>
-          <div className="w-9 h-9 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] flex items-center justify-center text-[var(--wa-ink)]">
-            <Clock className="w-4 h-4" />
-          </div>
+          <span className="px-3 py-1 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)]">
+            <strong className="text-[var(--wa-ink)]">{variations.length}</strong> variation(s)
+          </span>
+          <span className="px-3 py-1 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)]">
+            {connectedSessionsCount > 0 ? (
+              <span className="text-[#008069] dark:text-[#25D366] font-semibold">
+                ● {connectedSessionsCount} session ready
+              </span>
+            ) : (
+              <span className="text-[#92400E] dark:text-[#FDE68A] font-semibold">No active session</span>
+            )}
+          </span>
         </div>
       </div>
 
-      {/* Step 1: CSV File Upload & Dynamic Variables */}
-      <section id="step-csv-upload" className="space-y-3">
-        <CsvUploader
-          parseResult={parseResult}
-          onCsvParsed={handleCsvParsed}
-          onVariableClick={handleVariableClick}
-          onSelectRecipientColumn={handleSelectRecipientColumn}
-        />
-
-        {countryDetection && (countryDetection.isMixed || countryDetection.scientificNotationCount > 0) && (
-          <div className="space-y-2">
-            {countryDetection.isMixed && (
-              <div className="p-3.5 rounded-2xl wa-alert-mint text-xs flex items-center gap-2 flex-wrap">
-                <span className="font-semibold">Multi-country list detected:</span>
-                <span className="font-mono font-semibold">
-                  {countryDetection.detectedCodes.map((c) => `+${c}`).join(', ')}
-                </span>
-                <span>
-                  — Switched to <strong>Auto-Detect (All World Keys)</strong>.
-                </span>
-              </div>
-            )}
-            {countryDetection.scientificNotationCount > 0 && (
-              <div className="p-3.5 rounded-2xl wa-alert-warn text-xs flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>
-                  Found <strong>{countryDetection.scientificNotationCount}</strong> phone number(s) in Excel scientific notation (e.g.{' '}
-                  <code className="font-mono">9.66598E+11</code>). Upload the original{' '}
-                  <code className="font-mono">.xlsx</code> file or format the column as Text before exporting.
-                </span>
-              </div>
-            )}
-          </div>
-        )}
-      </section>
-
-      {/* Step 2: Saved Templates & Compatibility Matching */}
-      <section id="step-saved-templates">
-        <SavedTemplatesSection
-          csvHeaders={parseResult?.headers || []}
-          onApplyTemplate={handleApplyTemplate}
-          currentVariations={variations}
-        />
-      </section>
-
-      {/* Step 3: Message Builder & Variations */}
-      <section id="step-message-builder">
-        <MessageBuilderSection
-          parseResult={parseResult}
-          variations={variations}
-          onUpdateVariations={setVariations}
-          insertedVariableSignal={insertedVarSignal}
-        />
-      </section>
-
-      {/* Step 4: Delay Control, Session Picker, Country Code & Scheduler */}
-      <section id="step-delay-control">
-        <DelaySettingsSection
-          delaySettings={delaySettings}
-          onUpdateDelay={setDelaySettings}
-          variations={variations}
-          totalRecipients={activeRecipientsCount}
-          sessions={sessions}
-          sessionsLoading={sessionsLoading}
-          onRefreshSessions={fetchSessions}
-          selectedSessionId={selectedSessionId}
-          onChangeSessionId={setSelectedSessionId}
-          defaultCountryCode={defaultCountryCode}
-          onChangeCountryCode={setDefaultCountryCode}
-          scheduledAt={scheduledAt}
-          onChangeScheduledAt={setScheduledAt}
-        />
-      </section>
-
-      {/* Pre-Send WhatsApp Number Verification & DNC Check Bar */}
-      <section className="glass-panel rounded-2xl p-5 shadow-xl space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#06b6d4]/15 border border-[#06b6d4]/35 flex items-center justify-center text-[#06b6d4]">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-white">
-                Pre-Send WhatsApp Number &amp; DNC Blacklist Validator
-              </h3>
-              <p className="text-xs text-white/50">
-                Verify which CSV phone numbers are registered on WhatsApp and exclude opted-out DNC contacts before launching.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2.5 flex-wrap">
-            {badRowsCount > 0 && (
-              <button
-                type="button"
-                onClick={handleFilterOutInvalidAndDnc}
-                className="px-3.5 py-2 text-xs font-bold rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 transition-all flex items-center gap-1.5 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Remove {badRowsCount} Invalid / DNC Row(s)</span>
-              </button>
-            )}
-
+      {/* Compact Campaign Flow Progress Strip */}
+      <nav
+        aria-label="Campaign setup steps"
+        className="mb-5 p-2 rounded-2xl bg-[var(--wa-panel)] border border-[var(--wa-border)] shadow-[var(--wa-card-shadow)] flex items-center gap-2 overflow-x-auto"
+      >
+        {[
+          {
+            num: '1',
+            label: 'Contacts',
+            targetId: 'step-data-source',
+            done: activeRecipientsCount > 0,
+            meta: activeRecipientsCount > 0 ? `${activeRecipientsCount} loaded` : 'Upload sheet',
+          },
+          {
+            num: '2',
+            label: 'Message',
+            targetId: 'step-message-builder',
+            done: variations.some((v) => v.content.trim().length > 0),
+            meta: `${variations.length} var`,
+          },
+          {
+            num: '3',
+            label: 'Overlap & Pacing',
+            targetId: 'step-overlap-filter',
+            done: (delaySettings.minDelaySeconds ?? delaySettings.delaySeconds ?? 15) >= 5,
+            meta: overlapEnabled ? 'Overlap ON' : `${delaySettings.minDelaySeconds ?? 15}–${delaySettings.maxDelaySeconds ?? 35}s`,
+          },
+          {
+            num: '4',
+            label: 'Launch',
+            targetId: 'step-automation-monitor',
+            done: liveExecutionState.status === 'running' || liveExecutionState.status === 'completed',
+            meta: liveExecutionState.status.toUpperCase(),
+          },
+        ].map((step, idx, arr) => (
+          <React.Fragment key={step.targetId}>
             <button
               type="button"
-              onClick={handleVerifyNumbers}
-              disabled={verifyingNumbers || activeRecipientsCount === 0}
-              className="px-4 py-2.5 text-xs font-bold rounded-xl bg-[#06b6d4]/20 hover:bg-[#06b6d4]/30 border border-[#06b6d4]/45 text-cyan-200 transition-all flex items-center gap-2 disabled:opacity-40 cursor-pointer"
+              onClick={() => {
+                document
+                  .getElementById(step.targetId)
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                step.done
+                  ? 'bg-[var(--wa-panel-alt)] border-[var(--wa-border-ink)] text-[var(--wa-ink)] hover:bg-[var(--wa-hover)]'
+                  : 'bg-[var(--wa-panel)] border-[var(--wa-border-strong)] text-[var(--wa-ink)] hover:bg-[var(--wa-hover)]'
+              }`}
             >
-              {verifyingNumbers ? (
-                <RefreshCw className="w-4 h-4 animate-spin" />
-              ) : (
-                <CheckCircle2 className="w-4 h-4 text-[#06b6d4]" />
-              )}
-              <span>{verifyingNumbers ? 'Verifying Numbers...' : 'Verify WhatsApp Numbers'}</span>
+              <span
+                className={`w-5 h-5 rounded-full text-[10px] font-mono font-bold inline-flex items-center justify-center shrink-0 ${
+                  step.done
+                    ? 'bg-[#008069] text-white'
+                    : 'bg-[var(--quart-cta-bg)] text-[var(--quart-cta-ink)]'
+                }`}
+              >
+                {step.done ? <Check className="w-3 h-3" /> : step.num}
+              </span>
+              <span className="font-semibold">{step.label}</span>
+              <span className="text-[10px] font-mono text-[var(--wa-ink-muted)] tabular-nums">
+                · {step.meta}
+              </span>
             </button>
-          </div>
+            {idx < arr.length - 1 && (
+              <span className="h-px w-4 bg-[var(--wa-border-strong)] shrink-0 hidden sm:block" aria-hidden="true" />
+            )}
+          </React.Fragment>
+        ))}
+      </nav>
+
+      {/* Main Two-Column Split Workspace (62% Center / 38% Right Live Column) */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_370px] gap-6 items-start">
+        {/* Center Workspace Column */}
+        <div className="space-y-5 min-w-0">
+          {/* 1. Compact Campaign Details & Data Source Card */}
+          <section id="step-data-source" className="wa-card p-5 space-y-3.5 scroll-mt-4">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--wa-border)]">
+              <div className="flex items-center gap-2">
+                <span className="quart-step-badge">01</span>
+                <span className="quart-eyebrow">CAMPAIGN &amp; CONTACTS</span>
+              </div>
+              <span className="text-[11px] font-mono text-[var(--wa-ink-muted)] tabular-nums">
+                {activeRecipientsCount > 0 ? `${activeRecipientsCount} ready` : 'Select Excel or CSV'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-mono uppercase tracking-wider font-semibold text-[var(--wa-ink-muted)]">
+                  Campaign Name
+                </label>
+                <input
+                  type="text"
+                  value={campaignTitle}
+                  onChange={(e) => setCampaignTitle(e.target.value)}
+                  placeholder={parseResult?.filename || 'e.g. Saudi Agencies Q1 Outreach'}
+                  className="w-full px-3.5 py-2 rounded-xl bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] text-xs text-[var(--wa-ink)] placeholder:text-[var(--wa-ink-muted)] focus:border-[var(--quart-accent)] transition-colors"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-mono uppercase tracking-wider font-semibold text-[var(--wa-ink-muted)]">
+                  Data Source
+                </label>
+                <div className="px-3.5 py-2 rounded-xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate text-[var(--wa-ink)] font-medium tabular-nums">
+                    {parseResult?.filename || 'No file loaded'} ({activeRecipientsCount} contacts)
+                  </span>
+                  <Check className="w-4 h-4 text-[#008069] dark:text-[#25D366] shrink-0" />
+                </div>
+              </div>
+            </div>
+
+            {/* Quick Tool Toggles (Contacts Uploader, Saved Templates, Number Verifier) */}
+            <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setShowDataSourcePanel((p) => !p)}
+                  className={`px-3 py-1.5 rounded-full text-xs flex items-center gap-1.5 cursor-pointer ${
+                    showDataSourcePanel ? 'wa-pill-primary' : 'wa-pill-secondary'
+                  }`}
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{showDataSourcePanel ? 'Hide Contacts CSV/Excel' : 'Upload / Edit Contacts'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowTemplatesPanel((p) => !p)}
+                  className={`px-3 py-1.5 rounded-full text-xs flex items-center gap-1.5 cursor-pointer ${
+                    showTemplatesPanel ? 'wa-pill-primary' : 'wa-pill-secondary'
+                  }`}
+                >
+                  <Bookmark className="w-3.5 h-3.5" />
+                  <span>Templates</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowVerifierPanel((p) => !p)}
+                  className={`px-3 py-1.5 rounded-full text-xs flex items-center gap-1.5 cursor-pointer ${
+                    showVerifierPanel ? 'wa-pill-primary' : 'wa-pill-secondary'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Verify WhatsApp Numbers</span>
+                </button>
+              </div>
+
+              <span className="text-[11px] font-mono text-[var(--wa-ink-muted)] tabular-nums">
+                {detectedHeadersCount} column(s) detected
+              </span>
+            </div>
+
+            <SmoothAccordion open={showDataSourcePanel}>
+              <div className="pt-3 border-t border-[var(--wa-border)] space-y-3">
+                <CsvUploader
+                  parseResult={parseResult}
+                  onCsvParsed={handleCsvParsed}
+                  onVariableClick={handleVariableClick}
+                  onSelectRecipientColumn={handleSelectRecipientColumn}
+                />
+                {countryDetection && (countryDetection.isMixed || countryDetection.scientificNotationCount > 0) && (
+                  <div className="space-y-2">
+                    {countryDetection.isMixed && (
+                      <div className="p-3 rounded-xl wa-alert-mint text-xs flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold">Multi-country list detected:</span>
+                        <span className="font-mono font-semibold">
+                          {countryDetection.detectedCodes.map((c) => `+${c}`).join(', ')}
+                        </span>
+                        <span>
+                          — Switched to <strong>Auto-Detect (All World Keys)</strong>.
+                        </span>
+                      </div>
+                    )}
+                    {countryDetection.scientificNotationCount > 0 && (
+                      <div className="p-3 rounded-xl wa-alert-warn text-xs flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        <span>
+                          Found <strong>{countryDetection.scientificNotationCount}</strong> phone number(s) in Excel scientific notation (e.g.{' '}
+                          <code className="font-mono">9.66598E+11</code>). Upload the original{' '}
+                          <code className="font-mono">.xlsx</code> file or format the column as Text before exporting.
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </SmoothAccordion>
+
+            <SmoothAccordion open={showTemplatesPanel}>
+              <div className="pt-3 border-t border-[var(--wa-border)]">
+                <SavedTemplatesSection
+                  csvHeaders={parseResult?.headers || []}
+                  onApplyTemplate={handleApplyTemplate}
+                  currentVariations={variations}
+                />
+              </div>
+            </SmoothAccordion>
+
+            <SmoothAccordion open={showVerifierPanel}>
+              <div className="pt-3 border-t border-[var(--wa-border)] space-y-3">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <p className="text-xs text-[var(--wa-ink-muted)]">
+                    Verify which numbers are registered on WhatsApp and remove opted-out DNC contacts.
+                  </p>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {badRowsCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleFilterOutInvalidAndDnc}
+                        className="px-3 py-1.5 text-xs font-semibold rounded-full wa-alert-error flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Remove {badRowsCount} Invalid / DNC</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleVerifyNumbers}
+                      disabled={verifyingNumbers || activeRecipientsCount === 0}
+                      className="px-4 py-1.5 text-xs wa-pill-primary flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                    >
+                      {verifyingNumbers ? (
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>{verifyingNumbers ? 'Verifying…' : 'Run Verification'}</span>
+                    </button>
+                  </div>
+                </div>
+                {verifyError && (
+                  <div className="p-3 rounded-xl wa-alert-error text-xs flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{verifyError}</span>
+                  </div>
+                )}
+                {verifySummary && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div className="p-2.5 rounded-xl wa-card-soft flex items-center justify-between text-xs font-mono tabular-nums">
+                      <span className="text-[var(--wa-ink-muted)]">Valid</span>
+                      <span className="text-[#008069] font-bold">{verifySummary.validCount}</span>
+                    </div>
+                    <div className="p-2.5 rounded-xl wa-card-soft flex items-center justify-between text-xs font-mono tabular-nums">
+                      <span className="text-[var(--wa-ink-muted)]">Invalid</span>
+                      <span className="text-[#991B1B] font-bold">{verifySummary.invalidCount}</span>
+                    </div>
+                    <div className="p-2.5 rounded-xl wa-card-soft flex items-center justify-between text-xs font-mono tabular-nums">
+                      <span className="text-[var(--wa-ink-muted)] flex items-center gap-1">
+                        <Ban className="w-3 h-3" /> DNC
+                      </span>
+                      <span className="text-[#92400E] font-bold">{verifySummary.dncCount}</span>
+                    </div>
+                    <div className="p-2.5 rounded-xl wa-card-soft flex items-center justify-between text-xs font-mono tabular-nums">
+                      <span className="text-[var(--wa-ink-muted)]">Unknown</span>
+                      <span className="font-bold">{verifySummary.unknownCount}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </SmoothAccordion>
+          </section>
+
+          {/* 2. Message & Spintax Composer (RTL & BiDi Ready) */}
+          <section id="step-message-builder" className="scroll-mt-4">
+            <MessageBuilderSection
+              parseResult={parseResult}
+              variations={variations}
+              onUpdateVariations={setVariations}
+              insertedVariableSignal={insertedVarSignal}
+              hideInlinePreview
+              onActiveVariationChange={setActiveVariationIndex}
+              onDirectionModeChange={setDirOverride}
+            />
+          </section>
+
+          {/* 3. Campaign Overlap Check */}
+          <section id="step-overlap-filter" className="scroll-mt-4">
+            <CampaignOverlapPanel
+              parseResult={parseResult}
+              defaultCountryCode={defaultCountryCode}
+              enabled={overlapEnabled}
+              onToggleEnabled={setOverlapEnabled}
+              skippedPhones={overlapSkippedPhones}
+              onChangeSkippedPhones={setOverlapSkippedPhones}
+            />
+          </section>
+
+          {/* 4. Anti-Ban Pacing & Session */}
+          <section id="step-delay-control" className="scroll-mt-4">
+            <DelaySettingsSection
+              delaySettings={delaySettings}
+              onUpdateDelay={setDelaySettings}
+              variations={variations}
+              totalRecipients={activeRecipientsCount}
+              sessions={sessions}
+              sessionsLoading={sessionsLoading}
+              onRefreshSessions={fetchSessions}
+              selectedSessionId={selectedSessionId}
+              onChangeSessionId={setSelectedSessionId}
+              defaultCountryCode={defaultCountryCode}
+              onChangeCountryCode={setDefaultCountryCode}
+              scheduledAt={scheduledAt}
+              onChangeScheduledAt={setScheduledAt}
+            />
+          </section>
+
+          {/* 5. Launch & Live Queue Monitor */}
+          <section id="step-automation-monitor" className="scroll-mt-4">
+            <AutomationMonitorSection
+              parseResult={effectiveParseResult}
+              variations={variations}
+              delaySettings={delaySettings}
+              selectedSessionId={selectedSessionId}
+              defaultCountryCode={defaultCountryCode}
+              scheduledAt={scheduledAt}
+              campaignName={resolvedCampaignName}
+              onStateChange={setLiveExecutionState}
+              onInsightsChange={handleInsightsChange}
+            />
+          </section>
         </div>
 
-        {verifyError && (
-          <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-            <span>{verifyError}</span>
-          </div>
-        )}
-
-        {verifySummary && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-            <div className="p-3 rounded-xl bg-[#0b141a] border border-[#00a884]/35 flex items-center justify-between text-xs font-mono">
-              <span className="text-[#8696a0]">Valid on WhatsApp</span>
-              <span className="text-[#25D366] font-bold">{verifySummary.validCount}</span>
-            </div>
-            <div className="p-3 rounded-xl bg-[#0b141a] border border-rose-500/30 flex items-center justify-between text-xs font-mono">
-              <span className="text-[#8696a0]">Not Registered</span>
-              <span className="text-rose-400 font-bold">{verifySummary.invalidCount}</span>
-            </div>
-            <div className="p-3 rounded-xl bg-[#0b141a] border border-amber-500/30 flex items-center justify-between text-xs font-mono">
-              <span className="text-[#8696a0] flex items-center gap-1">
-                <Ban className="w-3 h-3 text-amber-400" /> DNC Blocked
-              </span>
-              <span className="text-amber-300 font-bold">{verifySummary.dncCount}</span>
-            </div>
-            <div className="p-3 rounded-xl bg-[#0b141a] border border-white/10 flex items-center justify-between text-xs font-mono">
-              <span className="text-[#8696a0]">Unverified / Error</span>
-              <span className="text-[#e9edef] font-bold">{verifySummary.unknownCount}</span>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Campaign Overlap & Duplicate Filter (Toggleable ON/OFF + 3 Quick Presets) */}
-      <section id="step-overlap-filter">
-        <CampaignOverlapPanel
-          parseResult={parseResult}
-          defaultCountryCode={defaultCountryCode}
-          enabled={overlapEnabled}
-          onToggleEnabled={setOverlapEnabled}
-          skippedPhones={overlapSkippedPhones}
-          onChangeSkippedPhones={setOverlapSkippedPhones}
-        />
-      </section>
-
-      {/* Step 5: Deterministic Execution & Live Batch Monitor */}
-      <section id="step-automation-monitor">
-        <AutomationMonitorSection
-          parseResult={effectiveParseResult}
-          variations={variations}
+        {/* Right Live Simulation & Telemetry Column */}
+        <CampaignRightRail
+          activeVariation={activeVariation}
+          rows={effectiveParseResult?.rows || []}
+          recipientColumn={effectiveParseResult?.recipientColumn || 'phone'}
+          previewRowIndex={previewRowIndex}
+          onChangePreviewRowIndex={setPreviewRowIndex}
+          spinSeed={spinSeed}
+          onShuffleSpintax={() => setSpinSeed((s) => s + 1)}
+          directionOverride={dirOverride}
+          executionState={liveExecutionState}
           delaySettings={delaySettings}
-          selectedSessionId={selectedSessionId}
-          defaultCountryCode={defaultCountryCode}
-          scheduledAt={scheduledAt}
-          campaignName={effectiveParseResult?.filename}
+          variationStats={liveVariationStats}
+          bestTimeLabel={liveBestTimeLabel}
+          gatewayStatus={gatewayStatus}
         />
-      </section>
+      </div>
     </div>
   );
 }

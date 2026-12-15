@@ -30,9 +30,10 @@ async function getSettingMeta() {
 export async function GET(req: NextRequest) {
   const forceSync = req?.nextUrl?.searchParams?.get('sync') === '1';
   let status = getLocalLicenseStatus();
-  if (!status.valid && status.code === 'LEASE_EXPIRED') {
+  if (!status.valid && (status.code === 'LEASE_EXPIRED' || status.code === 'NO_LEASE')) {
     status = await refreshLicenseOnline();
-  } else if (status.valid) {
+  }
+  if (status.valid) {
     const syncRes = await syncLicenseAndUsageWithServer({ force: forceSync });
     if (syncRes.synced) {
       status = syncRes.status;

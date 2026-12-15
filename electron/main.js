@@ -18,7 +18,7 @@ if (require('electron-squirrel-startup')) {
   process.exit(0);
 }
 
-const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, powerSaveBlocker, session } = require('electron');
 const path = require('path');
 const http = require('http');
 const net = require('net');
@@ -29,8 +29,18 @@ const { LicenseManager } = require('./license/license-manager');
 const { DEFAULT_LICENSE_SERVER_URL } = require('./license/public-key');
 const { findDatabaseTemplate, syncSqliteFromTemplate } = require('./schema-sync');
 
+// Strict Chromium & V8 memory/idle optimization flags (must run before app.whenReady)
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512');
+app.commandLine.appendSwitch('disable-gpu-vsync');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-extensions');
+app.commandLine.appendSwitch('disable-sync');
+app.commandLine.appendSwitch('disable-translate');
+app.commandLine.appendSwitch('no-first-run');
+
 let licenseManager = null;
 let licenseHeartbeatTimer = null;
+let memoryHygieneTimer = null;
 
 let mainWindow = null;
 let tray = null;
@@ -73,20 +83,22 @@ function verifyBackendIntegrity(serverPath) {
 const WWEBJS_AUTH_TIMEOUT_MS = '120000';
 
 // ---------------------------------------------------------------------------
-// 0. Single instance lock â€” second launch just focuses the window
+// 0. Single instance lock (packaged mode only) — second launch focuses window
 // ---------------------------------------------------------------------------
-const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
-  app.quit();
-  process.exit(0);
-}
-app.on('second-instance', () => {
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
+if (app.isPackaged) {
+  const gotLock = app.requestSingleInstanceLock();
+  if (!gotLock) {
+    app.quit();
+    process.exit(0);
   }
-});
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+}
 
 // ---------------------------------------------------------------------------
 // 1. Paths: dev (repo) vs packaged (single exe resources)
@@ -344,14 +356,15 @@ function spawnOpenwaSidecar(cfg) {
 
   console.log(`[OpenWA] Launching bundled gateway on port ${openwaPort}...`);
   try {
-    reapStaleSessionBrowsers(openwaRuntime, path.join(userDataPath, 'logs'));
     const engineType = process.env.ENGINE_TYPE || process.env.OPENWA_ENGINE || 'baileys';
-    const bundledChrome = process.env.PUPPETEER_EXECUTABLE_PATH || findBundledChrome(paths.openwaDir);
+    let resolvedBrowser = null;
     if (engineType === 'whatsapp-web.js') {
-      if (bundledChrome) console.log(`[OpenWA] Using Chromium at ${bundledChrome}`);
-      else console.warn('[OpenWA] No bundled Chromium found — whatsapp-web.js sessions need PUPPETEER_EXECUTABLE_PATH.');
+      reapStaleSessionBrowsers(openwaRuntime, path.join(userDataPath, 'logs'));
+      resolvedBrowser = process.env.PUPPETEER_EXECUTABLE_PATH || findSystemOrBundledBrowser(paths.openwaDir);
+      if (resolvedBrowser) console.log(`[OpenWA] Using browser executable at ${resolvedBrowser}`);
+      else console.warn('[OpenWA] No browser found for whatsapp-web.js — set PUPPETEER_EXECUTABLE_PATH or switch to baileys.');
     } else {
-      console.log('[OpenWA] Engine: baileys (browser-free, no Chromium needed)');
+      console.log('[OpenWA] Engine: baileys (browser-free WebSocket, zero extra Chromium RAM)');
     }
     const openwaOut = openLogFile(path.join(userDataPath, 'logs'), 'openwa-sidecar.log');
     const openwaErr = openLogFile(path.join(userDataPath, 'logs'), 'openwa-sidecar.error.log');
@@ -360,7 +373,7 @@ function spawnOpenwaSidecar(cfg) {
     openwaStartedAt = Date.now();
     openwaConsecutiveFailures = 0;
 
-    const child = spawn(process.execPath, [paths.openwaEntry], {
+    const child = spawn(process.execPath, ['--max-old-space-size=384', paths.openwaEntry], {
       cwd: paths.openwaDir,
       env: {
         ...baseEnv,
@@ -368,7 +381,9 @@ function spawnOpenwaSidecar(cfg) {
         PORT: String(openwaPort),
         API_PORT: String(openwaPort),
         API_MASTER_KEY: apiMasterKey,
-        ...(bundledChrome ? { PUPPETEER_EXECUTABLE_PATH: bundledChrome } : {}),
+        SERVE_DASHBOARD: 'false',
+        ENABLE_SWAGGER: 'false',
+        ...(resolvedBrowser ? { PUPPETEER_EXECUTABLE_PATH: resolvedBrowser } : {}),
         DATABASE_TYPE: 'sqlite',
         DATABASE_NAME: path.join(openwaRuntime, 'data', 'openwa.sqlite'),
         MAIN_DATABASE_NAME: path.join(openwaRuntime, 'data', 'main.sqlite'),
@@ -379,13 +394,13 @@ function spawnOpenwaSidecar(cfg) {
         DATABASE_SYNCHRONIZE: 'false',
         AUTO_START_SESSIONS: 'true',
         SIMULATE_TYPING: 'true',
-        ENGINE_TYPE: process.env.ENGINE_TYPE || process.env.OPENWA_ENGINE || 'baileys',
+        ENGINE_TYPE: engineType,
         WWEBJS_WEB_VERSION: process.env.WWEBJS_WEB_VERSION || 'off',
         WWEBJS_AUTH_TIMEOUT_MS: process.env.WWEBJS_AUTH_TIMEOUT_MS || WWEBJS_AUTH_TIMEOUT_MS,
         WEBHOOK_SSRF_PROTECT: 'false',
         SSRF_ALLOWED_HOSTS: '127.0.0.1,localhost',
         CORS_ORIGINS: `http://127.0.0.1:${appPort},http://localhost:${appPort}`,
-        PUPPETEER_ARGS: process.env.PUPPETEER_ARGS || '--no-sandbox,--disable-setuid-sandbox,--disable-gpu,--disable-dev-shm-usage,--no-first-run,--no-zygote,--disable-extensions,--disable-blink-features=AutomationControlled,--enable-features=QuotaUnlimitedPoolSize,--disk-cache-size=104857600,--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
+        PUPPETEER_ARGS: process.env.PUPPETEER_ARGS || '--no-sandbox,--disable-setuid-sandbox,--disable-gpu,--disable-dev-shm-usage,--no-first-run,--no-zygote,--disable-extensions,--disable-sync,--disable-translate,--js-flags=--max-old-space-size=384,--disable-blink-features=AutomationControlled,--enable-features=QuotaUnlimitedPoolSize,--disk-cache-size=52428800,--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
       },
       stdio: ['ignore', openwaOut, openwaErr],
       windowsHide: true,
@@ -534,7 +549,7 @@ async function startBackendServices(appPort, openwaPort) {
   const apiKey = process.env.OPENWA_API_KEY || process.env.API_MASTER_KEY || RUNTIME_OPENWA_KEY;
   const nextOut = openLogFile(path.join(userDataPath, 'logs'), 'server.log');
   const nextErr = openLogFile(path.join(userDataPath, 'logs'), 'server.error.log');
-  backendProcess = spawn(process.execPath, [paths.backendServer], {
+  backendProcess = spawn(process.execPath, ['--max-old-space-size=384', paths.backendServer], {
     cwd: paths.backendDir,
     env: {
       ...baseEnv,
@@ -599,6 +614,92 @@ function resolveIcon() {
 // Locate the Chromium bundled by the installer (openwa/.chrome), e.g.
 // resources/openwa/.chrome/chrome/win64-150.0.7871.24/chrome-win64/chrome.exe.
 // Returns the executable path or null when nothing is bundled.
+// Locate an optional bundled Chromium OR pre-installed system Edge/Chrome
+// (only used if a user explicitly overrides ENGINE_TYPE=whatsapp-web.js).
+function findSystemOrBundledBrowser(openwaDir) {
+  const bundled = findBundledChrome(openwaDir);
+  if (bundled) return bundled;
+
+  const candidates =
+    process.platform === 'win32'
+      ? [
+          path.join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+          path.join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+          path.join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+          path.join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+          path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        ]
+      : process.platform === 'darwin'
+      ? [
+          '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+          '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+        ]
+      : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+
+  for (const c of candidates) {
+    try {
+      if (c && fs.existsSync(c)) return c;
+    } catch { /* ignore */ }
+  }
+  return null;
+}
+
+// Block third-party telemetry beacons and heavy non-essential WhatsApp Web media
+// payloads inside Electron's default session, and schedule idle cache pruning.
+function setupSessionOptimization() {
+  try {
+    const blockedHosts = [
+      'google-analytics.com',
+      'googletagmanager.com',
+      'doubleclick.net',
+      'sentry.io',
+      'segment.io',
+    ];
+    const heavyWaMediaTypes = new Set(['media', 'font']);
+    session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+      try {
+        const url = details.url || '';
+        if (
+          url.startsWith('http://127.0.0.1') ||
+          url.startsWith('http://localhost') ||
+          url.startsWith('data:') ||
+          url.startsWith('blob:') ||
+          url.startsWith('devtools:')
+        ) {
+          return callback({ cancel: false });
+        }
+        const host = new URL(url).hostname.toLowerCase();
+        if (blockedHosts.some((b) => host === b || host.endsWith(`.${b}`))) {
+          return callback({ cancel: true });
+        }
+        if (
+          (host.endsWith('whatsapp.net') || host.endsWith('whatsapp.com')) &&
+          heavyWaMediaTypes.has(details.resourceType)
+        ) {
+          return callback({ cancel: true });
+        }
+      } catch { /* allow malformed/custom schemes */ }
+      return callback({ cancel: false });
+    });
+  } catch (err) {
+    console.warn('[Memory] webRequest filter warning:', err.message);
+  }
+
+  // Periodically clear Chromium HTTP/code caches when idle to keep 24h+ RAM flat
+  if (memoryHygieneTimer) clearInterval(memoryHygieneTimer);
+  memoryHygieneTimer = setInterval(() => {
+    if (isQuitting) return;
+    try {
+      const hidden = !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible();
+      if (hidden) {
+        void session.defaultSession.clearCache().catch(() => {});
+        void session.defaultSession.clearCodeCaches({}).catch(() => {});
+      }
+    } catch { /* ignore */ }
+  }, 30 * 60 * 1000);
+  if (memoryHygieneTimer.unref) memoryHygieneTimer.unref();
+}
+
 function findBundledChrome(openwaDir) {
   const chromeRoot = path.join(openwaDir, '.chrome');
   try {
@@ -697,9 +798,10 @@ function createWindow(appPort) {
     height: 900,
     minWidth: 1080,
     minHeight: 720,
-    title: 'Whats-Flow — quart-ai',
+    title: 'Quart — WhatsFlow Outreach Engine',
     icon: resolveIcon(),
-    backgroundColor: '#0f172a',
+    backgroundColor: '#EDEAE3',
+    show: false,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -709,6 +811,12 @@ function createWindow(appPort) {
       backgroundThrottling: false,
       devTools: !app.isPackaged,
     },
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+    }
   });
 
   if (app.isPackaged) {
@@ -805,6 +913,7 @@ function killProcessTree(pid) {
 function cleanupChildProcesses() {
   console.log('[App] Cleaning up backend processes...');
   if (licenseHeartbeatTimer) { clearInterval(licenseHeartbeatTimer); licenseHeartbeatTimer = null; }
+  if (memoryHygieneTimer) { clearInterval(memoryHygieneTimer); memoryHygieneTimer = null; }
   if (openwaWatchdogTimer) { clearInterval(openwaWatchdogTimer); openwaWatchdogTimer = null; }
   if (openwaRestartTimer) { clearTimeout(openwaRestartTimer); openwaRestartTimer = null; }
   if (powerSaveBlockerId !== null) {
@@ -858,6 +967,7 @@ app.whenReady().then(async () => {
   } catch (e) {
     console.warn('[PowerSave] Could not start blocker:', e.message);
   }
+  setupSessionOptimization();
   startNotificationServer();
 
   const appPort = await resolvePort(APP_PORT);
@@ -875,20 +985,21 @@ app.whenReady().then(async () => {
   }
 
   try {
+    // Only block window display on the lightweight local API server (+ Vite in dev)
+    // for sub-2s cold startup; OpenWA gateway finishes warming up asynchronously.
     const checks = [waitForServer(`http://127.0.0.1:${appPort}`)];
     if (!app.isPackaged) {
       checks.push(waitForServer(process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173'));
     }
-    if (openwaProcess) {
-      checks.push(
-        waitForServer(`http://127.0.0.1:${openwaPort}`, 90000).catch((e) => {
-          console.warn('[OpenWA] Gateway initial wait timeout, continuing:', e.message);
-        })
-      );
-    }
     await Promise.all(checks);
     createWindow(appPort);
     setupTray(appPort);
+
+    if (openwaProcess) {
+      waitForServer(`http://127.0.0.1:${openwaPort}`, 90000)
+        .then(() => console.log(`[OpenWA] Gateway ready on http://127.0.0.1:${openwaPort}`))
+        .catch((e) => console.warn('[OpenWA] Background gateway warmup notice:', e.message));
+    }
 
     try {
       const { initAutoUpdater } = require('./updater');

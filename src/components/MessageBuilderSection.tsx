@@ -23,6 +23,7 @@ import {
   validateVariablesAgainstHeaders,
   renderMessageTemplate,
 } from '@/lib/template-engine';
+import { detectTextDirection } from '@/lib/bidi';
 
 const SPINTAX_BLOCK_REGEX = /\{([^{}\r\n]+\|[^{}\r\n]+)\}/g;
 
@@ -76,6 +77,9 @@ interface MessageBuilderSectionProps {
   variations: MessageVariation[];
   onUpdateVariations: (updated: MessageVariation[]) => void;
   insertedVariableSignal?: { varName: string; timestamp: number } | null;
+  hideInlinePreview?: boolean;
+  onActiveVariationChange?: (index: number) => void;
+  onDirectionModeChange?: (dir: 'auto' | 'rtl' | 'ltr') => void;
 }
 
 export function MessageBuilderSection({
@@ -83,12 +87,27 @@ export function MessageBuilderSection({
   variations,
   onUpdateVariations,
   insertedVariableSignal,
+  hideInlinePreview = false,
+  onActiveVariationChange,
+  onDirectionModeChange,
 }: MessageBuilderSectionProps) {
   const [activeVariationIndex, setActiveVariationIndex] = useState(0);
   const [previewRowIndex, setPreviewRowIndex] = useState(0);
   const [spinSeed, setSpinSeed] = useState(0);
   const [selectedText, setSelectedText] = useState('');
+  const [dirMode, setDirMode] = useState<'auto' | 'rtl' | 'ltr'>('auto');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const selectVariationIndex = (idx: number) => {
+    setActiveVariationIndex(idx);
+    setSelectedText('');
+    onActiveVariationChange?.(idx);
+  };
+
+  const handleSetDirMode = (mode: 'auto' | 'rtl' | 'ltr') => {
+    setDirMode(mode);
+    onDirectionModeChange?.(mode);
+  };
 
   const csvHeaders = parseResult?.headers || [];
   const rows = parseResult?.rows || [];
@@ -126,7 +145,7 @@ export function MessageBuilderSection({
     };
     const updated = [...variations, newVar];
     onUpdateVariations(updated);
-    setActiveVariationIndex(updated.length - 1);
+    selectVariationIndex(updated.length - 1);
   };
 
   const handleDeleteVariation = (index: number, e: React.MouseEvent) => {
@@ -135,7 +154,7 @@ export function MessageBuilderSection({
     const updated = variations.filter((_, i) => i !== index);
     onUpdateVariations(updated);
     if (activeVariationIndex >= updated.length) {
-      setActiveVariationIndex(updated.length - 1);
+      selectVariationIndex(updated.length - 1);
     }
   };
 
@@ -237,33 +256,32 @@ export function MessageBuilderSection({
     ? renderPreviewWithSpintax(currentVariation?.content || '', currentPreviewRow, spinSeed)
     : resolveSpintaxWithSeed(currentVariation?.content || '', spinSeed) ||
       'Upload CSV data to view live recipient preview.';
+  const resolvedComposerDir: 'rtl' | 'ltr' =
+    dirMode === 'auto' ? detectTextDirection(currentVariation?.content || '') : dirMode;
 
   return (
-    <div className="wa-card p-6 md:p-7 space-y-6">
+    <div className="wa-card p-5 md:p-6 space-y-5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--wa-border)] pb-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-8 h-8 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] flex items-center justify-center text-sm font-semibold text-[var(--wa-ink)] shrink-0">
-            3
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--wa-border)] pb-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="quart-step-badge">02</span>
+            <span className="quart-eyebrow">MESSAGE &amp; SPINTAX COMPOSER</span>
+            <span className="px-2.5 py-0.5 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] text-[11px] font-mono text-[var(--wa-ink)] tabular-nums">
+              {variations.length} variation(s)
+            </span>
           </div>
-          <div>
-            <h2 className="text-[20px] font-normal text-[var(--wa-ink)] flex items-center gap-2.5 flex-wrap">
-              <span>Message builder &amp; variations</span>
-              <span className="px-3 py-0.5 rounded-full bg-[#E7FCE3] text-[#111B21] border border-[#111B21]/30 text-xs font-medium">
-                {variations.length} variation(s)
-              </span>
-            </h2>
-            <p className="text-xs text-[var(--wa-ink-muted)] mt-0.5">
-              Compose message variations with dynamic variables like &#123;&#123;name&#125;&#125; and spintax.
-            </p>
-          </div>
+          <p className="text-xs text-[var(--wa-ink-muted)]">
+            Full RTL &amp; BiDi support with dynamic &#123;&#123;variables&#125;&#125; and &#123;Spintax|options&#125;.
+          </p>
         </div>
 
         <button
+          type="button"
           onClick={handleAddVariation}
-          className="px-5 py-2 text-xs wa-pill-primary flex items-center gap-1.5 cursor-pointer"
+          className="px-4 py-1.5 text-xs wa-pill-secondary flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
         >
-          <Plus className="w-4 h-4" />
+          <Plus className="w-3.5 h-3.5" />
           <span>Add variation</span>
         </button>
       </div>
@@ -311,13 +329,10 @@ export function MessageBuilderSection({
           return (
             <div
               key={varObj.id}
-              onClick={() => {
-                setActiveVariationIndex(idx);
-                setSelectedText('');
-              }}
-              className={`px-4 py-2 rounded-full text-xs font-medium cursor-pointer border transition-colors flex items-center gap-2 whitespace-nowrap ${
+              onClick={() => selectVariationIndex(idx)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer border transition-all flex items-center gap-2 whitespace-nowrap ${
                 isActive
-                  ? 'bg-[#25D366] text-[#111B21] border-[#111B21] font-semibold'
+                  ? 'bg-[var(--quart-cta-bg)] text-[var(--quart-cta-ink)] border-[var(--quart-cta-bg)] font-semibold'
                   : 'bg-[var(--wa-panel)] text-[var(--wa-ink-muted)] border-[var(--wa-border-strong)] hover:text-[var(--wa-ink)] hover:border-[var(--wa-border-ink)]'
               }`}
             >
@@ -337,21 +352,21 @@ export function MessageBuilderSection({
         })}
       </div>
 
-      {/* Editor & Live Preview 2-Column Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      {/* Editor & Live Preview Grid */}
+      <div className={`grid grid-cols-1 ${hideInlinePreview ? '' : 'lg:grid-cols-2'} gap-6`}>
         {/* Left Column: Textarea & Variable Inserter */}
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <label className="text-xs font-semibold text-[var(--wa-ink)]">
               Message content ({currentVariation?.title})
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               {selectedText.trim().length > 0 && (
                 <button
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={wrapSelectionInSpintax}
-                  className="px-2.5 py-0.5 rounded-full bg-[#25D366] text-[#111B21] border border-[#111B21] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  className="px-2.5 py-0.5 rounded-full bg-[#1D63FF] text-white border border-[#1D63FF] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-transform active:scale-95 bidi-isolate"
                   title="Wrap selected text in Spintax so you can add alternatives"
                 >
                   <Sparkles className="w-3 h-3" />
@@ -364,23 +379,45 @@ export function MessageBuilderSection({
                   </span>
                 </button>
               )}
-              <span className="text-[11px] text-[var(--wa-ink-muted)] font-mono">
-                {currentVariation?.content.length || 0} characters
+              <div
+                className="inline-flex items-center rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] p-0.5 text-[10px] font-mono"
+                title="Text direction"
+              >
+                {(['auto', 'rtl', 'ltr'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => handleSetDirMode(m)}
+                    className={`px-2 py-0.5 rounded-full uppercase cursor-pointer transition-colors ${
+                      dirMode === m
+                        ? 'bg-[var(--quart-cta-bg)] text-[var(--quart-cta-ink)] font-semibold'
+                        : 'text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)] hover:bg-[var(--wa-hover)]'
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] text-[var(--wa-ink-muted)] font-mono tabular-nums">
+                {currentVariation?.content.length || 0} chars
               </span>
             </div>
           </div>
 
           <textarea
             ref={textareaRef}
+            dir={resolvedComposerDir}
             value={currentVariation?.content || ''}
             onChange={(e) => handleTextareaChange(e.target.value)}
             onSelect={syncSelection}
             onKeyUp={syncSelection}
             onMouseUp={syncSelection}
             onBlur={() => setSelectedText('')}
-            rows={7}
-            placeholder="Type your WhatsApp message here... Use {{name}}, {{result}}, {{phone}} to insert dynamic variables."
-            className="w-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] rounded-2xl p-4 text-xs font-sans text-[var(--wa-ink)] placeholder:text-[var(--wa-ink-muted)] focus:outline-none focus:border-[#008069] leading-relaxed resize-none"
+            rows={6}
+            placeholder="Type your WhatsApp message here... Use {{name}}, {{Agency Name}}, and {Hello|Hi} Spintax."
+            className={`w-full bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] rounded-xl p-4 text-[13px] font-sans text-[var(--wa-ink)] placeholder:text-[var(--wa-ink-muted)] focus:border-[var(--quart-accent)] leading-[1.65] resize-y bidi-plaintext ${
+              resolvedComposerDir === 'rtl' ? 'text-right' : 'text-left'
+            }`}
           />
 
           {/* Quick Insert Variable Pills */}
@@ -396,7 +433,7 @@ export function MessageBuilderSection({
                     key={header}
                     type="button"
                     onClick={() => insertVariableAtCursor(header)}
-                    className="px-3 py-1 rounded-full bg-[#E7FCE3] hover:bg-[#D9FDD3] border border-[#111B21]/25 text-[#111B21] dark:bg-[#005C4B] dark:text-[#E9EDEF] text-xs font-mono transition-colors cursor-pointer"
+                    className="px-2.5 py-1 rounded-full bg-[#E7FFDB] hover:opacity-90 border border-[#B7E4B0] text-[#143322] dark:bg-[#133629] dark:text-[#7CE8A6] dark:border-[#1F5B44] text-xs font-mono transition-transform hover:-translate-y-0.5 active:scale-95 cursor-pointer bidi-isolate"
                   >
                     + &#123;&#123;{header}&#125;&#125;
                   </button>
@@ -418,7 +455,7 @@ export function MessageBuilderSection({
                 <span>Spintax helper (randomizes wording per recipient):</span>
               </span>
               {spintaxBlocks.length > 0 && (
-                <span className="px-2.5 py-0.5 rounded-full bg-[#E7FCE3] border border-[#111B21]/25 text-[#111B21] text-[10px] font-medium">
+                <span className="px-2.5 py-0.5 rounded-full wa-alert-mint text-[10px] font-semibold">
                   {spintaxBlocks.length} block(s) • {spintaxVariantCount} variants
                 </span>
               )}
@@ -473,7 +510,7 @@ export function MessageBuilderSection({
                 value={currentVariation?.imageUrl || ''}
                 onChange={(e) => handleImageUrlChange(e.target.value)}
                 placeholder="Paste image URL (https://...) — supports {{variables}}"
-                className="flex-1 bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] rounded-xl px-3.5 py-2 text-xs text-[var(--wa-ink)] placeholder:text-[var(--wa-ink-muted)] focus:outline-none focus:border-[#008069] transition-colors"
+                className="flex-1 bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] rounded-xl px-3.5 py-2 text-xs text-[var(--wa-ink)] placeholder:text-[var(--wa-ink-muted)] focus:border-[var(--quart-accent)] transition-colors"
               />
               {currentVariation?.imageUrl && (
                 <button
@@ -512,7 +549,8 @@ export function MessageBuilderSection({
           </div>
         </div>
 
-        {/* Right Column: Authentic WhatsApp Bubble Preview */}
+        {/* Right Column: Authentic WhatsApp Bubble Preview (shown only when inline preview is enabled) */}
+        {!hideInlinePreview && (
         <div className="rounded-2xl border border-[var(--wa-border-ink)] overflow-hidden flex flex-col justify-between bg-[var(--wa-panel)]">
           <div className="px-4 py-3 bg-[var(--wa-panel-alt)] border-b border-[var(--wa-border)] flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 text-xs font-semibold text-[var(--wa-ink)]">
@@ -593,6 +631,7 @@ export function MessageBuilderSection({
             Each recipient receives 1 randomly selected variation from your configured list.
           </div>
         </div>
+        )}
       </div>
     </div>
   );

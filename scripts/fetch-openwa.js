@@ -13,10 +13,18 @@ const OPENWA_DIR = path.join(ROOT, 'openwa');
 const ENTRY = path.join(OPENWA_DIR, 'dist', 'main.js');
 const REPO = process.env.OPENWA_REPO || 'https://github.com/rmyndharis/OpenWA.git';
 
-// Keep puppeteer's Chromium inside the repo (openwa/.chrome) so the
-// single-exe installer can bundle it for the whatsapp-web.js engine.
+// Never download Puppeteer's standalone ~350MB Chromium unless explicitly opted in.
+// The default OpenWA engine is baileys (browser-free WebSocket); when whatsapp-web.js
+// is explicitly requested, Electron falls back to system Edge/Chrome or opted-in .chrome.
 const CHROME_CACHE = path.join(OPENWA_DIR, '.chrome');
-const INSTALL_ENV = { PUPPETEER_CACHE_DIR: CHROME_CACHE };
+const INSTALL_ENV =
+  process.env.OPENWA_BUNDLE_CHROME === '1'
+    ? { PUPPETEER_CACHE_DIR: CHROME_CACHE }
+    : {
+        PUPPETEER_SKIP_DOWNLOAD: 'true',
+        PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: 'true',
+        PUPPETEER_CACHE_DIR: CHROME_CACHE,
+      };
 
 function run(cmd, cwd, extraEnv = {}) {
   console.log(`$ ${cmd}`);

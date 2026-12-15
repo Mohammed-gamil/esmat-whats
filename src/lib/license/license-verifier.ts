@@ -535,7 +535,7 @@ export async function syncLicenseOnlineWithUsage(
 
   const serverUrl = (stored.serverUrl || DEFAULT_LICENSE_SERVER_URL).trim().replace(/\/+$/, '');
   try {
-    const res = await axios.post(
+    let res = await axios.post(
       `${serverUrl}/api/license/sync`,
       {
         licenseKey: stored.licenseKey,
@@ -547,7 +547,31 @@ export async function syncLicenseOnlineWithUsage(
       { timeout: 10000, validateStatus: () => true }
     );
 
-    if (res.status === 403 || res.status === 404) {
+    // Fallback to /api/license/verify if deployed server does not yet expose /api/license/sync
+    if (res.status === 404 && !res.data?.code) {
+      res = await axios.post(
+        `${serverUrl}/api/license/verify`,
+        {
+          licenseKey: stored.licenseKey,
+          hwid,
+          appVersion: getAppVersion(),
+        },
+        { timeout: 10000, validateStatus: () => true }
+      );
+    }
+
+    const explicitRejectCodes = new Set([
+      'INVALID_KEY',
+      'REVOKED',
+      'EXPIRED',
+      'HWID_LIMIT_REACHED',
+      'SUSPENDED',
+    ]);
+    const respCode = String(res.data?.code || '').toUpperCase();
+    const isExplicitReject =
+      res.status === 403 || (res.status === 404 && explicitRejectCodes.has(respCode));
+
+    if (isExplicitReject) {
       const serverTime = Number(res.data?.serverTime || Date.now());
       writeStored({
         ...stored,
@@ -557,14 +581,14 @@ export async function syncLicenseOnlineWithUsage(
       });
       const revokedStatus: LicenseStatus = {
         valid: false,
-        code: res.data?.code || 'REVOKED',
+        code: respCode || 'REVOKED',
         error: res.data?.error || 'License is no longer valid.',
         hwid,
         licenseKeyMasked: maskLicenseKey(stored.licenseKey),
         serverUrl,
         daysRemaining: 0,
         serverTimeMs: serverTime,
-        hardStopReason: res.data?.hardStopReason || res.data?.code || 'REVOKED',
+        hardStopReason: res.data?.hardStopReason || respCode || 'REVOKED',
       };
       return {
         synced: true,
@@ -590,11 +614,15 @@ export async function syncLicenseOnlineWithUsage(
       }
       const nextStatus = getLocalLicenseStatus();
       const usage: ServerUsagePayload | undefined = res.data.usage;
-      const daysRemaining =
+      const rawDays =
         typeof res.data.daysRemaining === 'number'
           ? res.data.daysRemaining
+          : typeof res.data.license?.daysRemaining === 'number'
+          ? res.data.license.daysRemaining
           : nextStatus.daysRemaining ?? 0;
-      const hardStopReason = res.data.hardStopReason ?? null;
+      const daysRemaining = Math.max(0, rawDays);
+      const expiresAt = res.data.expiresAt || res.data.license?.expiresAt || nextStatus.expiresAt;
+      const hardStopReason = res.data.hardStopReason ?? (daysRemaining <= 0 ? 'EXPIRED' : null);
 
       return {
         synced: true,
@@ -602,13 +630,14 @@ export async function syncLicenseOnlineWithUsage(
         status: {
           ...nextStatus,
           daysRemaining,
+          expiresAt,
           serverTimeMs: serverTime,
           usage: usage || nextStatus.usage,
           hardStopReason,
         },
         serverTimeMs: serverTime,
         daysRemaining,
-        expiresAt: res.data.expiresAt || nextStatus.expiresAt,
+        expiresAt,
         usage,
         hardStopReason,
       };
