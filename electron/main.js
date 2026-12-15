@@ -11,12 +11,14 @@
 //
 // Writable runtime data lives in %APPDATA%/<app>/ (app.getPath('userData')).
 
-// Handle Squirrel.Windows install/update/uninstall events (must be first).
-if (require('electron-squirrel-startup')) {
-  const { app } = require('electron');
-  app.quit();
-  process.exit(0);
-}
+// Handle Squirrel.Windows install/update/uninstall events when packaged with Squirrel (optional).
+try {
+  if (require('electron-squirrel-startup')) {
+    const { app } = require('electron');
+    app.quit();
+    process.exit(0);
+  }
+} catch { /* NSIS builds do not bundle electron-squirrel-startup */ }
 
 const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, powerSaveBlocker, session } = require('electron');
 const path = require('path');
