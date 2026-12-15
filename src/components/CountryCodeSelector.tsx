@@ -35,8 +35,8 @@ export function CountryCodeSelector({
       {(label || !compact) && (
         <div className="flex items-center justify-between gap-2">
           {label ? (
-            <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-              <Globe className="w-4 h-4 text-[#06b6d4]" />
+            <label className="text-xs font-semibold text-[var(--wa-ink)] flex items-center gap-1.5">
+              <Globe className="w-4 h-4 text-[#008069]" />
               <span>{label}</span>
             </label>
           ) : (
@@ -46,7 +46,7 @@ export function CountryCodeSelector({
             type="button"
             disabled={disabled}
             onClick={() => setCustomMode((prev) => !prev)}
-            className="text-[10px] text-cyan-400 hover:underline cursor-pointer disabled:opacity-40"
+            className="text-xs wa-link cursor-pointer disabled:opacity-40"
           >
             {customMode ? 'World List' : 'Custom Code'}
           </button>
@@ -58,10 +58,10 @@ export function CountryCodeSelector({
           value={isKnownPreset ? (normalized === AUTO_COUNTRY_CODE ? AUTO_COUNTRY_CODE : value) : allowAuto ? AUTO_COUNTRY_CODE : '20'}
           onChange={(e) => onChange(e.target.value)}
           disabled={disabled}
-          className="w-full bg-[#111b21] border border-white/10 text-white text-xs rounded-lg px-3 py-2 font-mono focus:outline-none focus:border-[#00a884] disabled:opacity-50"
+          className="w-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] text-[var(--wa-ink)] text-xs rounded-xl px-3 py-2 focus:outline-none focus:border-[#008069] disabled:opacity-50"
         >
           {allowAuto && (
-            <option value={AUTO_COUNTRY_CODE}>🌍 Auto-Detect (All World Keys)</option>
+            <option value={AUTO_COUNTRY_CODE}>Auto-Detect (All World Keys)</option>
           )}
           {WORLD_COUNTRY_CODES.map((c) => (
             <option key={`${c.code}-${c.iso}`} value={c.code}>
@@ -71,7 +71,7 @@ export function CountryCodeSelector({
         </select>
       ) : (
         <div className="flex items-center gap-2">
-          <span className="text-xs font-mono text-white/50">+</span>
+          <span className="text-xs font-mono text-[var(--wa-ink-muted)]">+</span>
           <input
             type="text"
             value={value === AUTO_COUNTRY_CODE ? '' : value}
@@ -82,14 +82,14 @@ export function CountryCodeSelector({
             disabled={disabled}
             placeholder="e.g. 20, 1, 44, 966"
             maxLength={4}
-            className="w-full bg-[#111b21] border border-white/10 text-white text-xs rounded-lg px-3 py-2 font-mono focus:outline-none focus:border-[#00a884] disabled:opacity-50"
+            className="w-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] text-[var(--wa-ink)] text-xs rounded-xl px-3 py-2 font-mono focus:outline-none focus:border-[#008069] disabled:opacity-50"
           />
           {compact && (
             <button
               type="button"
               disabled={disabled}
               onClick={() => setCustomMode(false)}
-              className="text-[10px] text-cyan-400 hover:underline shrink-0"
+              className="text-xs wa-link shrink-0"
             >
               List
             </button>

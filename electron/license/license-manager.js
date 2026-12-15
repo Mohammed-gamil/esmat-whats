@@ -10,6 +10,30 @@ const { LICENSE_PUBLIC_KEY_PEM, DEFAULT_LICENSE_SERVER_URL, MASTER_LICENSE_KEY_H
 const LEASE_MAX_CLOCK_DRIFT_MS = 5 * 60 * 1000; // 5 min tolerance
 const APP_SALT = 'wa-sales-agent-ed25519-vault-v1';
 
+const DEFAULT_ENTITLEMENTS = {
+  maxSessions: 3,
+  maxMessagesPerDay: 500,
+  allowAiAutoReply: true,
+  allowGroupSuite: true,
+};
+
+const UNLIMITED_ENTITLEMENTS = {
+  maxSessions: 50,
+  maxMessagesPerDay: 50000,
+  allowAiAutoReply: true,
+  allowGroupSuite: true,
+};
+
+function normalizeEntitlements(raw) {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_ENTITLEMENTS };
+  return {
+    maxSessions: Math.max(1, Math.floor(Number(raw.maxSessions) || DEFAULT_ENTITLEMENTS.maxSessions)),
+    maxMessagesPerDay: Math.max(1, Math.floor(Number(raw.maxMessagesPerDay) || DEFAULT_ENTITLEMENTS.maxMessagesPerDay)),
+    allowAiAutoReply: raw.allowAiAutoReply !== undefined ? Boolean(raw.allowAiAutoReply) : true,
+    allowGroupSuite: raw.allowGroupSuite !== undefined ? Boolean(raw.allowGroupSuite) : true,
+  };
+}
+
 function isMasterLicenseKey(key) {
   if (!key || typeof key !== 'string' || !MASTER_LICENSE_KEY_HASH) return false;
   const clean = key.trim().toUpperCase();
@@ -208,6 +232,7 @@ class LicenseManager {
         daysRemaining: 30,
         licenseKeyMasked: 'DEV-BYPASS',
         serverUrl: DEFAULT_LICENSE_SERVER_URL,
+        entitlements: { ...UNLIMITED_ENTITLEMENTS },
       };
     }
 
@@ -233,6 +258,8 @@ class LicenseManager {
         daysRemaining: 99999,
         licenseKeyMasked: maskKey(stored.licenseKey),
         serverUrl: stored.serverUrl || DEFAULT_LICENSE_SERVER_URL,
+        entitlements: { ...UNLIMITED_ENTITLEMENTS },
+        update: stored.update,
       };
     }
 
@@ -251,6 +278,7 @@ class LicenseManager {
         hwid,
         licenseKeyMasked: maskKey(stored.licenseKey),
         serverUrl: stored.serverUrl || DEFAULT_LICENSE_SERVER_URL,
+        update: stored.update,
       };
     }
 
@@ -265,10 +293,12 @@ class LicenseManager {
       daysRemaining: result.daysRemaining,
       licenseKeyMasked: maskKey(stored.licenseKey),
       serverUrl: stored.serverUrl || DEFAULT_LICENSE_SERVER_URL,
+      entitlements: normalizeEntitlements(result.payload.entitlements),
+      update: stored.update,
     };
   }
 
-  async activate(licenseKey, serverUrlOverride, appVersion = '') {
+  async activate(licenseKey, serverUrlOverride, appVersion = '', termsVersionAccepted = '') {
     const hwid = getHardwareId();
     const cleanKey = String(licenseKey || '').trim().toUpperCase();
     const serverUrl = (serverUrlOverride || DEFAULT_LICENSE_SERVER_URL).trim().replace(/\/+$/, '');
@@ -294,6 +324,7 @@ class LicenseManager {
       hwid,
       deviceName: os.hostname(),
       appVersion,
+      termsVersionAccepted,
     });
 
     if (res.statusCode >= 400 || !res.data?.success || !res.data?.leaseToken) {
@@ -317,6 +348,7 @@ class LicenseManager {
       serverUrl,
       lastSeenServerTime: res.data.serverTime || Date.now(),
       updatedAt: Date.now(),
+      update: res.data.update || undefined,
     });
 
     return this.getStatus();
@@ -367,6 +399,7 @@ class LicenseManager {
             leaseToken: res.data.leaseToken,
             lastSeenServerTime: Math.max(stored.lastSeenServerTime || 0, res.data.serverTime || Date.now()),
             updatedAt: Date.now(),
+            update: res.data.update || stored.update,
           });
         }
       }

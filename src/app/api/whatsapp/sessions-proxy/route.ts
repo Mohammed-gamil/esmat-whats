@@ -3,6 +3,8 @@ import axios from "axios";
 import { WhatsAppService } from "@/services/whatsapp-service";
 import { formatWhatsAppPhone } from "@/lib/phone-formatter";
 import { requireValidLicense } from "@/lib/license/guard";
+import { trackEvent } from "@/lib/telemetry";
+import { enforceFeatureEntitlement, enforceSessionLimit } from "@/lib/license/entitlements";
 
 export const dynamic = 'force-dynamic';
 
@@ -59,13 +61,38 @@ export async function POST(req: NextRequest) {
       }
 
       if (action === "create" && name) {
+        try {
+          const listRes = await axios.get(`${targetUrl}/sessions`, { headers, timeout: 10000 });
+          const existingCount = Array.isArray(listRes.data) ? listRes.data.length : 0;
+          const gate = enforceSessionLimit(existingCount);
+          if (!gate.allowed) {
+            return NextResponse.json({ success: false, code: gate.code, error: gate.error }, { status: 403 });
+          }
+        } catch {
+          // If session listing fails, let gateway request surface the true gateway error
+        }
         const res = await axios.post(`${targetUrl}/sessions`, { name: name.trim() }, { headers, timeout: 20000 });
         const createdId = res.data?.id || name.trim();
         void WhatsAppService.ensureSessionWebhook(createdId);
+        void trackEvent("session_created");
         return NextResponse.json({ success: true, session: res.data });
       }
 
       if (action === "start" && id) {
+        try {
+          const listRes = await axios.get(`${targetUrl}/sessions`, { headers, timeout: 10000 });
+          const sessionsArr = Array.isArray(listRes.data) ? listRes.data : [];
+          const activeStatuses = new Set(["working", "ready", "connected", "authenticated", "starting", "scan_qr_code"]);
+          const activeCount = sessionsArr.filter(
+            (s: any) => String(s?.id || s?.name) !== String(id) && activeStatuses.has(String(s?.status || "").toLowerCase())
+          ).length;
+          const gate = enforceSessionLimit(activeCount);
+          if (!gate.allowed) {
+            return NextResponse.json({ success: false, code: gate.code, error: gate.error }, { status: 403 });
+          }
+        } catch {
+          // Proceed if listing fails
+        }
         const res = await axios.post(`${targetUrl}/sessions/${encodeURIComponent(id)}/start`, {}, { headers, timeout: HTTP_TIMEOUT });
         void WhatsAppService.ensureSessionWebhook(id);
         return NextResponse.json({ success: true, session: res.data });
@@ -102,6 +129,22 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: true, pairing: res.data });
       }
 
+      const GROUP_ACTIONS = new Set([
+        "groups",
+        "group-info",
+        "join-group",
+        "add-participants",
+        "create-group",
+        "set-group-description",
+        "get-invite-code",
+      ]);
+      if (GROUP_ACTIONS.has(String(action))) {
+        const grpGate = enforceFeatureEntitlement("groups");
+        if (!grpGate.allowed) {
+          return NextResponse.json({ success: false, code: grpGate.code, error: grpGate.error }, { status: 403 });
+        }
+      }
+
       if (action === "groups" && id) {
         const res = await axios.get(`${targetUrl}/sessions/${encodeURIComponent(id)}/groups`, { headers, timeout: 20000 });
         return NextResponse.json({ success: true, groups: res.data });
@@ -109,6 +152,8 @@ export async function POST(req: NextRequest) {
 
       if (action === "group-info" && id && groupId) {
         const res = await axios.get(`${targetUrl}/sessions/${encodeURIComponent(id)}/groups/${encodeURIComponent(groupId)}`, { headers, timeout: 20000 });
+        const mbrCount = Array.isArray(res.data?.participants) ? res.data.participants.length : 0;
+        void trackEvent("group_extraction", { memberCount: mbrCount });
         return NextResponse.json({ success: true, groupInfo: res.data });
       }
 
@@ -116,18 +161,21 @@ export async function POST(req: NextRequest) {
       if (action === "join-group" && id && inviteCode) {
         const cleanCode = String(inviteCode).trim().replace(/^https?:\/\/chat\.whatsapp\.com\//, '').replace(/\//g, '');
         const res = await axios.post(`${targetUrl}/sessions/${encodeURIComponent(id)}/groups/join`, { inviteCode: cleanCode }, { headers, timeout: HTTP_TIMEOUT });
+        void trackEvent("group_join");
         return NextResponse.json({ success: true, result: res.data });
       }
 
       // Feature #3: Add participants to existing group
       if (action === "add-participants" && id && groupId && Array.isArray(participants)) {
         const res = await axios.post(`${targetUrl}/sessions/${encodeURIComponent(id)}/groups/${encodeURIComponent(groupId)}/participants`, { participants }, { headers, timeout: HTTP_TIMEOUT });
+        void trackEvent("group_member_add", { count: participants.length });
         return NextResponse.json({ success: true, result: res.data });
       }
 
       // Feature #4: Create new group
       if (action === "create-group" && id && name && Array.isArray(participants)) {
         const res = await axios.post(`${targetUrl}/sessions/${encodeURIComponent(id)}/groups`, { name: name.trim(), participants }, { headers, timeout: HTTP_TIMEOUT });
+        void trackEvent("group_create");
         return NextResponse.json({ success: true, group: res.data });
       }
 

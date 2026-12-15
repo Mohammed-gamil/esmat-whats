@@ -4,6 +4,7 @@ import { requireValidLicense } from '@/lib/license/guard';
 import { formatWhatsAppPhone } from '@/lib/phone-formatter';
 import { WhatsAppService } from '@/services/whatsapp-service';
 import { filterOutDnc } from '@/lib/dnc-store';
+import { trackEvent } from '@/lib/telemetry';
 
 export const dynamic = 'force-dynamic';
 
@@ -207,6 +208,7 @@ export async function POST(req: NextRequest) {
     const invalidCount = results.filter((r) => r.exists === false).length;
     const unknownCount = results.filter((r) => r.exists === null).length;
     const dncCount = results.filter((r) => r.isDnc).length;
+    void trackEvent('number_check', { total: results.length, invalid: invalidCount });
 
     return NextResponse.json({
       success: true,

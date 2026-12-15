@@ -21,6 +21,58 @@ export function isMasterLicenseKey(key: string): boolean {
   }
 }
 
+export interface LicenseEntitlements {
+  maxSessions: number;
+  maxMessagesPerDay: number;
+  allowAiAutoReply: boolean;
+  allowGroupSuite: boolean;
+}
+
+export interface UpdateManifest {
+  latestVersion: string;
+  minRequiredVersion: string;
+  downloadUrl: string;
+  sha256: string;
+  releaseNotes: string;
+  updatedAt?: string;
+}
+
+export const DEFAULT_ENTITLEMENTS: LicenseEntitlements = {
+  maxSessions: 3,
+  maxMessagesPerDay: 500,
+  allowAiAutoReply: true,
+  allowGroupSuite: true,
+};
+
+const UNLIMITED_ENTITLEMENTS: LicenseEntitlements = {
+  maxSessions: 50,
+  maxMessagesPerDay: 50000,
+  allowAiAutoReply: true,
+  allowGroupSuite: true,
+};
+
+function normalizeEntitlements(raw: any): LicenseEntitlements {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_ENTITLEMENTS };
+  return {
+    maxSessions: Math.max(1, Math.floor(Number(raw.maxSessions) || DEFAULT_ENTITLEMENTS.maxSessions)),
+    maxMessagesPerDay: Math.max(1, Math.floor(Number(raw.maxMessagesPerDay) || DEFAULT_ENTITLEMENTS.maxMessagesPerDay)),
+    allowAiAutoReply: raw.allowAiAutoReply !== undefined ? Boolean(raw.allowAiAutoReply) : true,
+    allowGroupSuite: raw.allowGroupSuite !== undefined ? Boolean(raw.allowGroupSuite) : true,
+  };
+}
+
+function getAppVersion(): string {
+  if (process.env.APP_VERSION) return process.env.APP_VERSION;
+  try {
+    const pkgPath = path.join(process.cwd(), 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      if (pkg?.version) return String(pkg.version);
+    }
+  } catch { /* ignore */ }
+  return '1.1.0';
+}
+
 export interface LicenseStatus {
   valid: boolean;
   code: string;
@@ -33,6 +85,9 @@ export interface LicenseStatus {
   daysRemaining?: number;
   licenseKeyMasked?: string;
   serverUrl: string;
+  entitlements?: LicenseEntitlements;
+  update?: UpdateManifest;
+  isMaster?: boolean;
 }
 
 interface StoredLicenseState {
@@ -42,6 +97,7 @@ interface StoredLicenseState {
   lastSeenServerTime: number;
   updatedAt: number;
   isMaster?: boolean;
+  update?: UpdateManifest;
 }
 
 function base64UrlDecode(str: string): Buffer {
@@ -200,6 +256,7 @@ export function getLocalLicenseStatus(): LicenseStatus {
       daysRemaining: 30,
       licenseKeyMasked: 'DEV-BYPASS',
       serverUrl: DEFAULT_LICENSE_SERVER_URL,
+      entitlements: { ...UNLIMITED_ENTITLEMENTS },
     };
   }
 
@@ -225,6 +282,9 @@ export function getLocalLicenseStatus(): LicenseStatus {
       daysRemaining: 99999,
       licenseKeyMasked: maskLicenseKey(stored.licenseKey),
       serverUrl: stored.serverUrl || DEFAULT_LICENSE_SERVER_URL,
+      entitlements: { ...UNLIMITED_ENTITLEMENTS },
+      update: stored.update,
+      isMaster: true,
     };
   }
 
@@ -237,6 +297,7 @@ export function getLocalLicenseStatus(): LicenseStatus {
       hwid,
       licenseKeyMasked: maskLicenseKey(stored.licenseKey),
       serverUrl: stored.serverUrl || DEFAULT_LICENSE_SERVER_URL,
+      update: stored.update,
     };
   }
 
@@ -251,10 +312,32 @@ export function getLocalLicenseStatus(): LicenseStatus {
     daysRemaining: result.daysRemaining,
     licenseKeyMasked: maskLicenseKey(stored.licenseKey),
     serverUrl: stored.serverUrl || DEFAULT_LICENSE_SERVER_URL,
+    entitlements: normalizeEntitlements(result.payload.entitlements),
+    update: stored.update,
   };
 }
 
-export async function activateLicenseOnline(licenseKey: string, serverUrlOverride?: string): Promise<LicenseStatus> {
+export function getRawActiveCredentials(): {
+  licenseKey: string;
+  hwid: string;
+  serverUrl: string;
+  isMaster: boolean;
+} | null {
+  const stored = readStored();
+  if (!stored?.licenseKey) return null;
+  return {
+    licenseKey: stored.licenseKey,
+    hwid: getHardwareId(),
+    serverUrl: (stored.serverUrl || DEFAULT_LICENSE_SERVER_URL).trim().replace(/\/+$/, ''),
+    isMaster: Boolean(stored.isMaster && isMasterLicenseKey(stored.licenseKey)),
+  };
+}
+
+export async function activateLicenseOnline(
+  licenseKey: string,
+  serverUrlOverride?: string,
+  termsVersionAccepted?: string
+): Promise<LicenseStatus> {
   const hwid = getHardwareId();
   const cleanKey = licenseKey.trim().toUpperCase();
   const serverUrl = (serverUrlOverride || DEFAULT_LICENSE_SERVER_URL).trim().replace(/\/+$/, '');
@@ -278,7 +361,13 @@ export async function activateLicenseOnline(licenseKey: string, serverUrlOverrid
   try {
     const res = await axios.post(
       `${serverUrl}/api/license/activate`,
-      { licenseKey: cleanKey, hwid, deviceName: os.hostname() },
+      {
+        licenseKey: cleanKey,
+        hwid,
+        deviceName: os.hostname(),
+        appVersion: getAppVersion(),
+        termsVersionAccepted: termsVersionAccepted || '',
+      },
       { timeout: 10000, validateStatus: () => true }
     );
 
@@ -303,6 +392,7 @@ export async function activateLicenseOnline(licenseKey: string, serverUrlOverrid
       serverUrl,
       lastSeenServerTime: res.data.serverTime || Date.now(),
       updatedAt: Date.now(),
+      update: res.data.update || undefined,
     });
 
     return getLocalLicenseStatus();
@@ -332,7 +422,7 @@ export async function refreshLicenseOnline(): Promise<LicenseStatus> {
   try {
     const res = await axios.post(
       `${serverUrl}/api/license/verify`,
-      { licenseKey: stored.licenseKey, hwid },
+      { licenseKey: stored.licenseKey, hwid, appVersion: getAppVersion() },
       { timeout: 10000, validateStatus: () => true }
     );
 
@@ -361,6 +451,7 @@ export async function refreshLicenseOnline(): Promise<LicenseStatus> {
           leaseToken: res.data.leaseToken,
           lastSeenServerTime: Math.max(stored.lastSeenServerTime || 0, res.data.serverTime || Date.now()),
           updatedAt: Date.now(),
+          update: res.data.update || stored.update,
         });
       }
     }

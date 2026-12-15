@@ -7,7 +7,7 @@ const globalForPrisma = globalThis as unknown as {
 function isPrismaUpToDate(client: PrismaClient | undefined): boolean {
   if (!client) return false;
   try {
-    return "whatsAppOutreach" in client;
+    return "whatsAppOutreach" in client && "telemetryState" in client;
   } catch {
     return false;
   }

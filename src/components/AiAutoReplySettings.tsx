@@ -388,40 +388,40 @@ export function AiAutoReplySettings() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 max-w-6xl mx-auto pb-12">
       {/* Top Control Bar */}
-      <div className="glass-panel rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border border-white/10">
+      <div className="wa-card p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-xl bg-brand-gradient flex items-center justify-center shadow-brand-glow">
-            <Bot className="w-6 h-6 text-white" />
+          <div className="w-11 h-11 rounded-full bg-[#25D366] border border-[#111B21] flex items-center justify-center text-[#111B21] shrink-0">
+            <Bot className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <span>AI Auto-Reply Engine (BYOK)</span>
+            <h2 className="text-[20px] font-normal text-[var(--wa-ink)] flex items-center gap-2.5 flex-wrap">
+              <span>AI Auto-Reply (BYOK)</span>
               <span
-                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                className={`px-3 py-0.5 rounded-full text-xs font-medium border ${
                   autoReply
-                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                    : 'bg-white/10 text-white/60 border-white/15'
+                    ? 'wa-alert-mint'
+                    : 'bg-[var(--wa-panel-alt)] text-[var(--wa-ink-muted)] border-[var(--wa-border-strong)]'
                 }`}
               >
-                {autoReply ? 'ACTIVE' : 'PAUSED'}
+                {autoReply ? 'Active' : 'Paused'}
               </span>
             </h2>
-            <p className="text-xs text-white/60">
-              Plug in your own API key • Zero-token FAQ fast-path • Smart message coalescing • Auto-pause on human reply
+            <p className="text-xs text-[var(--wa-ink-muted)] mt-0.5">
+              Bring your own API key • Zero-token FAQ fast-path • Auto-pause on human reply
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 flex-wrap">
-          <div className="px-3 py-1.5 rounded-xl bg-[#0b141a] border border-white/10 text-xs flex items-center gap-3">
-            <span className="text-white/50">
-              Replies: <strong className="text-white">{totalRepliesSent.toLocaleString()}</strong>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="px-3.5 py-2 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] text-xs flex items-center gap-3">
+            <span className="text-[var(--wa-ink-muted)]">
+              Replies: <strong className="text-[var(--wa-ink)]">{totalRepliesSent.toLocaleString()}</strong>
             </span>
-            <span className="text-white/20">|</span>
-            <span className="text-white/50">
-              Tokens: <strong className="text-[#25D366]">{totalTokensUsed.toLocaleString()}</strong>
+            <span className="text-[var(--wa-border-strong)]">|</span>
+            <span className="text-[var(--wa-ink-muted)]">
+              Tokens: <strong className="text-[#008069] dark:text-[#25D366]">{totalTokensUsed.toLocaleString()}</strong>
             </span>
           </div>
 
@@ -429,43 +429,41 @@ export function AiAutoReplySettings() {
             type="button"
             onClick={() => void handleSyncWebhooks()}
             disabled={syncingWebhooks}
-            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            className="px-4 py-2 wa-pill-secondary text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
-            {syncingWebhooks ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Webhook className="w-3.5 h-3.5 text-[#25D366]" />}
-            <span>Sync Webhooks</span>
+            {syncingWebhooks ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Webhook className="w-3.5 h-3.5 text-[#008069]" />}
+            <span>Sync webhooks</span>
           </button>
 
-          <label className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#0b141a] border border-white/10 cursor-pointer text-xs font-semibold">
+          <label className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] cursor-pointer text-xs font-medium text-[var(--wa-ink)]">
             <input
               type="checkbox"
               checked={autoReply}
               onChange={(e) => setAutoReply(e.target.checked)}
-              className="accent-[#00a884] w-4 h-4"
+              className="accent-[#008069] w-4 h-4"
             />
-            <span>Auto-Reply Enabled</span>
+            <span>Enabled</span>
           </label>
 
           <button
             type="button"
             onClick={() => void handleSave()}
             disabled={saving}
-            className="px-4 py-2 rounded-xl bg-brand-gradient text-white text-xs font-bold shadow-brand-glow flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            className="px-5 py-2 wa-pill-primary text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-            <span>Save Settings</span>
+            <span>Save settings</span>
           </button>
         </div>
       </div>
 
       {banner && (
         <div
-          className={`p-3.5 rounded-xl border text-xs flex items-center gap-2 ${
-            banner.type === 'ok'
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
-              : 'bg-red-500/10 border-red-500/30 text-red-200'
+          className={`p-3.5 rounded-2xl border text-xs flex items-center gap-2 ${
+            banner.type === 'ok' ? 'wa-alert-mint' : 'wa-alert-error'
           }`}
         >
-          {banner.type === 'ok' ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <AlertCircle className="w-4 h-4 text-red-400" />}
+          {banner.type === 'ok' ? <CheckCircle2 className="w-4 h-4 shrink-0 text-[#008069]" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
           <span>{banner.text}</span>
         </div>
       )}
@@ -1008,31 +1006,33 @@ export function AiAutoReplySettings() {
           </section>
         </div>
 
-        {/* Right Column: Live AI Playground Simulator */}
-        <div className="glass-panel rounded-2xl p-5 border border-white/10 flex flex-col h-[680px]">
-          <div className="flex items-center justify-between pb-3 border-b border-white/10">
-            <div className="flex items-center gap-2">
-              <MessageSquare className="w-4 h-4 text-[#25D366]" />
+        {/* Right Column: Authentic WhatsApp AI Simulator */}
+        <div className="wa-card overflow-hidden flex flex-col h-[680px]">
+          <div className="px-5 py-4 bg-[var(--wa-panel-alt)] border-b border-[var(--wa-border)] flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <MessageSquare className="w-4 h-4 text-[#008069]" />
               <div>
-                <h3 className="text-sm font-bold text-white">Live AI Playground</h3>
-                <p className="text-[11px] text-white/50">Test your prompt & FAQ rules before going live</p>
+                <h3 className="text-sm font-semibold text-[var(--wa-ink)]">AI Playground</h3>
+                <p className="text-[11px] text-[var(--wa-ink-muted)]">Test your prompt &amp; FAQ rules live</p>
               </div>
             </div>
             <button
               type="button"
               onClick={() => setSimHistory([])}
-              className="text-[11px] text-white/50 hover:text-white cursor-pointer"
+              className="text-xs wa-link cursor-pointer"
             >
               Clear
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto py-4 space-y-3">
+          <div className="flex-1 overflow-y-auto p-4 space-y-3 wa-chat-bg">
             {simHistory.length === 0 && (
-              <div className="h-full flex flex-col items-center justify-center text-center text-white/40 px-4 gap-2">
-                <Cpu className="w-8 h-8 text-white/25" />
-                <p className="text-xs">
-                  Send a test customer message below (in English or Arabic) to preview latency, token usage, and FAQ fast-path hits.
+              <div className="h-full flex flex-col items-center justify-center text-center text-[var(--wa-ink-muted)] px-4 gap-2">
+                <div className="w-12 h-12 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] flex items-center justify-center">
+                  <Cpu className="w-5 h-5 text-[#008069]" />
+                </div>
+                <p className="text-xs bg-[var(--wa-panel)]/90 px-4 py-2.5 rounded-xl border border-[var(--wa-border)]">
+                  Send a test customer message below (English or Arabic) to preview latency, tokens, and FAQ matches.
                 </p>
               </div>
             )}
@@ -1043,39 +1043,41 @@ export function AiAutoReplySettings() {
                 className={`flex flex-col ${turn.role === 'user' ? 'items-end' : 'items-start'}`}
               >
                 <div
-                  className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs whitespace-pre-wrap ${
+                  className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs whitespace-pre-wrap shadow-sm ${
                     turn.role === 'user'
-                      ? 'bg-brand-gradient text-white'
-                      : 'bg-[#0b141a] border border-white/10 text-white/90'
+                      ? 'bg-[var(--wa-bubble-out)] text-[var(--wa-ink)] rounded-tr-none'
+                      : 'bg-[var(--wa-bubble-in)] text-[var(--wa-ink)] rounded-tl-none'
                   }`}
                 >
                   {turn.content}
                 </div>
                 {turn.meta && (
-                  <span className="text-[10px] text-white/45 mt-1 font-mono px-1">{turn.meta}</span>
+                  <span className="text-[10px] text-[var(--wa-ink-muted)] bg-[var(--wa-panel)]/80 px-2 py-0.5 rounded-full mt-1 font-mono">
+                    {turn.meta}
+                  </span>
                 )}
               </div>
             ))}
 
             {simLoading && (
-              <div className="flex items-center gap-2 text-xs text-white/50">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00a884]" />
-                <span>Generating reply...</span>
+              <div className="flex items-center gap-2 text-xs text-[var(--wa-ink-muted)] bg-[var(--wa-panel)] px-3 py-1.5 rounded-full w-fit">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#008069]" />
+                <span>Typing...</span>
               </div>
             )}
           </div>
 
-          <form onSubmit={handleSimulate} className="pt-3 border-t border-white/10 flex gap-2">
+          <form onSubmit={handleSimulate} className="p-3.5 bg-[var(--wa-panel-alt)] border-t border-[var(--wa-border)] flex gap-2">
             <input
               value={simInput}
               onChange={(e) => setSimInput(e.target.value)}
               placeholder="Type a simulated customer message..."
-              className="flex-1 bg-[#0b141a] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00a884]"
+              className="flex-1 bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] rounded-full px-4 py-2 text-xs text-[var(--wa-ink)] focus:outline-none focus:border-[#008069]"
             />
             <button
               type="submit"
               disabled={simLoading || !simInput.trim()}
-              className="px-3.5 py-2 rounded-xl bg-brand-gradient text-white text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              className="px-4 py-2 wa-pill-primary text-xs flex items-center gap-1 cursor-pointer disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" />
             </button>

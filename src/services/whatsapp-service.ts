@@ -959,6 +959,12 @@ Core Guidelines:
       ? outreach.contactPhone
       : `${digits}@c.us`;
 
+    const { enforceDailyMessageQuota, incrementDailySentCount } = await import("@/lib/license/entitlements");
+    const quota = await enforceDailyMessageQuota();
+    if (!quota.allowed) {
+      throw new Error(quota.error || "Daily license message limit reached.");
+    }
+
     const res = await axios.post(
       `${base}/api/sessions/${sessionUuid}/messages/send-text`,
       { chatId: formattedChatId, text },
@@ -966,6 +972,7 @@ Core Guidelines:
     );
     if (res.status >= 400) throw new Error(`OpenWA send failed (${res.status})`);
     await setLastSentAt(outreach.contactPhone);
+    await incrementDailySentCount(1);
 
     const message = await prisma.whatsAppMessage.create({
       data: {

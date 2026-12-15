@@ -17,6 +17,8 @@ import {
   validateAndSanitizeDelayRange,
 } from '@/lib/automation-engine';
 import { hasSpintax, resolveSpintax } from '@/lib/template-engine';
+import { trackEvent } from '@/lib/telemetry';
+import { getEffectiveEntitlements } from '@/lib/license/entitlements';
 
 const CAMPAIGN_JOB_ID = 'default';
 const SAVED_CAMPAIGN_PREFIX = 'saved_';
@@ -611,7 +613,8 @@ export class CsvAutomationRunner {
     hourlySent: number;
   }> {
     const today = new Date().toISOString().slice(0, 10);
-    let dailyLimit = 250;
+    const licDailyLimit = getEffectiveEntitlements().entitlements.maxMessagesPerDay;
+    let userDailyLimit = 250;
     let hourlyLimit = 45;
     let dailySent = 0;
 
@@ -626,13 +629,19 @@ export class CsvAutomationRunner {
         },
       });
       if (setting) {
-        dailyLimit = typeof setting.dailySendLimit === 'number' ? setting.dailySendLimit : 250;
+        userDailyLimit = typeof setting.dailySendLimit === 'number' ? setting.dailySendLimit : 250;
         hourlyLimit = typeof setting.hourlySendLimit === 'number' ? setting.hourlySendLimit : 45;
         dailySent = setting.dailySentDate === today ? setting.dailySentCount || 0 : 0;
       }
     } catch {
       // Fall back to safe defaults if SystemSetting row isn't seeded yet
     }
+
+    const dailyLimit = Math.min(
+      userDailyLimit > 0 ? userDailyLimit : licDailyLimit,
+      licDailyLimit
+    );
+    const limitedByLicense = dailyLimit === licDailyLimit && (userDailyLimit <= 0 || licDailyLimit <= userDailyLimit);
 
     const oneHourAgo = Date.now() - 3600_000;
     this.recentSendTimestamps = this.recentSendTimestamps.filter((ts) => ts >= oneHourAgo);
@@ -641,7 +650,9 @@ export class CsvAutomationRunner {
     if (dailyLimit > 0 && dailySent >= dailyLimit) {
       return {
         allowed: false,
-        reason: `Daily send cap (${dailySent}/${dailyLimit}) reached`,
+        reason: limitedByLicense
+          ? `License daily message limit (${dailySent}/${dailyLimit}) reached`
+          : `Daily send cap (${dailySent}/${dailyLimit}) reached`,
         dailyLimit,
         hourlyLimit,
         dailySent,
@@ -952,6 +963,21 @@ export class CsvAutomationRunner {
 
     await this.persistState();
 
+    const variationCount = Math.max(
+      1,
+      new Set(queue.map((q) => q.assignedVariation?.id || q.assignedVariation?.title || '1')).size
+    );
+    const hasAnySpintax = queue.some(
+      (q) => hasSpintax(q.resolvedMessage || '') || hasSpintax(q.assignedVariation?.content || '')
+    );
+    const hasAnyImage = queue.some((q) => Boolean(q.assignedVariation?.imageUrl));
+    void trackEvent('campaign_started', {
+      variationsCount: variationCount,
+      hasSpintax: hasAnySpintax,
+      hasImage: hasAnyImage,
+      isScheduled: isFutureSchedule,
+    });
+
     const targetIndices = this.state.queue.map((_, i) => i);
     this.runExecutionLoop(targetIndices, currentRunId, scheduledMs).catch((err) => {
       console.error('[CsvAutomationRunner] run loop error:', err);
@@ -971,6 +997,13 @@ export class CsvAutomationRunner {
     this.state.remainingSecondsForNext = 0;
     this.addLog('warning', '⏸️ Server automation paused. Background worker halted.');
     await this.persistState();
+    void trackEvent('campaign_finished', {
+      status: 'paused',
+      recordStopPoint: true,
+      sentIndex: this.state.sentCount,
+      totalCount: this.state.totalRecipients,
+      reason: 'user_pause',
+    });
     return this.state;
   }
 
@@ -1038,6 +1071,13 @@ export class CsvAutomationRunner {
     this.syncCounts();
     this.addLog('warning', '⏹️ Automation stopped by user.');
     await this.persistState();
+    void trackEvent('campaign_finished', {
+      status: 'stopped',
+      recordStopPoint: true,
+      sentIndex: this.state.sentCount,
+      totalCount: this.state.totalRecipients,
+      reason: 'user_stop',
+    });
     return this.state;
   }
 
@@ -1141,6 +1181,7 @@ export class CsvAutomationRunner {
 
     if (res.success) {
       await this.recordSuccessfulSend();
+      void trackEvent('message_sent', { phone: item.recipientContact });
       this.state.queue[index] = {
         ...this.state.queue[index],
         status: 'sent',
@@ -1155,6 +1196,7 @@ export class CsvAutomationRunner {
         item.recipientContact
       );
     } else {
+      void trackEvent('message_failed');
       this.state.queue[index] = {
         ...this.state.queue[index],
         status: 'failed',
@@ -1261,6 +1303,7 @@ export class CsvAutomationRunner {
           item.assignedVariation.title
         );
         await this.persistState();
+        void trackEvent('message_skipped_dnc');
         continue;
       }
 
@@ -1275,6 +1318,15 @@ export class CsvAutomationRunner {
           `🛡️ ${capCheck.reason}. Campaign auto-paused to protect your WhatsApp account.`
         );
         await this.persistState();
+        const isLicenseQuota = /license|plan/i.test(capCheck.reason || '');
+        if (isLicenseQuota) void trackEvent('daily_limit_hit');
+        void trackEvent('campaign_finished', {
+          status: 'paused',
+          recordStopPoint: true,
+          sentIndex: this.state.sentCount,
+          totalCount: this.state.totalRecipients,
+          reason: isLicenseQuota ? 'license_daily_limit' : 'daily_cap',
+        });
         break;
       }
 
@@ -1325,6 +1377,14 @@ export class CsvAutomationRunner {
           item.recipientContact
         );
         await this.persistState();
+        void trackEvent('session_disconnect');
+        void trackEvent('campaign_finished', {
+          status: 'paused',
+          recordStopPoint: true,
+          sentIndex: this.state.sentCount,
+          totalCount: this.state.totalRecipients,
+          reason: 'session_disconnect',
+        });
         void this.notifyDisconnectAlert(res.error || 'WhatsApp session disconnected');
         break;
       }
@@ -1334,6 +1394,7 @@ export class CsvAutomationRunner {
       if (res.success) {
         sentInBatch += 1;
         await this.recordSuccessfulSend();
+        void trackEvent('message_sent', { phone: item.recipientContact });
         this.state.queue[index] = {
           ...this.state.queue[index],
           status: 'sent',
@@ -1348,6 +1409,7 @@ export class CsvAutomationRunner {
           item.recipientContact
         );
       } else {
+        void trackEvent('message_failed');
         this.state.queue[index] = {
           ...this.state.queue[index],
           status: 'failed',
@@ -1406,6 +1468,7 @@ export class CsvAutomationRunner {
           : `🎉 Bulk automation completed successfully! ${finalSent} message(s) delivered${skippedDnc > 0 ? `, ${skippedDnc} skipped (DNC)` : ''}.`
       );
       await this.persistState();
+      void trackEvent('campaign_finished', { status: 'completed' });
     }
     } catch (err: any) {
       console.error('[CsvAutomationRunner] Fatal loop error:', err);
@@ -1422,6 +1485,13 @@ export class CsvAutomationRunner {
           `❌ Background automation paused due to server error: ${err?.message || String(err)}`
         );
         await this.persistState();
+        void trackEvent('campaign_finished', {
+          status: 'paused',
+          recordStopPoint: true,
+          sentIndex: this.state.sentCount,
+          totalCount: this.state.totalRecipients,
+          reason: 'server_error',
+        });
       }
     }
   }

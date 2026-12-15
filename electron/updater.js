@@ -1,81 +1,200 @@
-const fs = require('fs');
+// License-Server-Driven Auto-Updater (direct installer download + SHA-256 verification)
+const { app, ipcMain } = require('electron');
 const path = require('path');
-const { autoUpdater } = require('electron-updater');
-const { ipcMain, app } = require('electron');
+const fs = require('fs');
+const os = require('os');
+const http = require('http');
+const https = require('https');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+const { DEFAULT_LICENSE_SERVER_URL } = require('./license/public-key');
 
-function initAutoUpdater(mainWindow) {
-  if (!app.isPackaged) {
-    console.log('[AutoUpdater]: Skipped in development mode.');
-    return;
+let activeWindow = null;
+let latestManifest = null;
+let downloadedInstallerPath = null;
+let isDownloading = false;
+
+function compareSemver(a, b) {
+  const pa = String(a || '0.0.0').replace(/^v/i, '').split(/[-+]/)[0].split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0.0.0').replace(/^v/i, '').split(/[-+]/)[0].split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    const x = pa[i] || 0;
+    const y = pb[i] || 0;
+    if (x > y) return 1;
+    if (x < y) return -1;
   }
-
-  const updateYml = path.join(process.resourcesPath || '', 'app-update.yml');
-  if (!fs.existsSync(updateYml)) {
-    console.log('[AutoUpdater]: No app-update.yml configured — skipping background checks.');
-    return;
-  }
-
-  // Auto-updater configuration
-  autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = true;
-
-  function sendStatusToWindow(status, payload = {}) {
-    console.log(`[AutoUpdater]: ${status}`, payload);
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('update-status', { status, ...payload });
-    }
-  }
-
-  autoUpdater.on('checking-for-update', () => {
-    sendStatusToWindow('checking');
-  });
-
-  autoUpdater.on('update-available', (info) => {
-    sendStatusToWindow('available', { version: info.version, releaseNotes: info.releaseNotes });
-  });
-
-  autoUpdater.on('update-not-available', (info) => {
-    sendStatusToWindow('not-available', { version: info.version });
-  });
-
-  autoUpdater.on('error', (err) => {
-    sendStatusToWindow('error', { error: err.message });
-  });
-
-  autoUpdater.on('download-progress', (progressObj) => {
-    sendStatusToWindow('downloading', {
-      percent: Math.round(progressObj.percent),
-      bytesPerSecond: progressObj.bytesPerSecond,
-      transferred: progressObj.transferred,
-      total: progressObj.total,
-    });
-  });
-
-  autoUpdater.on('update-downloaded', (info) => {
-    sendStatusToWindow('downloaded', { version: info.version });
-  });
-
-  // IPC Event Handlers
-  ipcMain.on('check-for-updates', () => {
-    autoUpdater.checkForUpdates().catch((err) => {
-      sendStatusToWindow('error', { error: err.message });
-    });
-  });
-
-  ipcMain.on('download-update', () => {
-    autoUpdater.downloadUpdate().catch((err) => {
-      sendStatusToWindow('error', { error: err.message });
-    });
-  });
-
-  ipcMain.on('install-update', () => {
-    autoUpdater.quitAndInstall();
-  });
-
-  // Initial check 5 seconds after launch
-  setTimeout(() => {
-    autoUpdater.checkForUpdates().catch(() => {});
-  }, 5000);
+  return 0;
 }
 
-module.exports = { initAutoUpdater };
+function sendStatus(status, extra = {}) {
+  try {
+    if (activeWindow && !activeWindow.isDestroyed()) {
+      activeWindow.webContents.send('update-status', { status, ...extra });
+    }
+  } catch { /* ignore */ }
+}
+
+function fetchJson(targetUrl, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(targetUrl);
+    const lib = parsed.protocol === 'https:' ? https : http;
+    const req = lib.get(targetUrl, { timeout: timeoutMs }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        return fetchJson(new URL(res.headers.location, targetUrl).toString(), timeoutMs).then(resolve, reject);
+      }
+      let raw = '';
+      res.on('data', (chunk) => { raw += chunk.toString('utf8'); });
+      res.on('end', () => {
+        try {
+          resolve(JSON.parse(raw || '{}'));
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+    req.on('timeout', () => { req.destroy(); reject(new Error('Update check timed out')); });
+    req.on('error', reject);
+  });
+}
+
+function downloadFileWithRedirects(targetUrl, destPath, onProgress, redirectsLeft = 5) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(targetUrl);
+    const lib = parsed.protocol === 'https:' ? https : http;
+    const req = lib.get(targetUrl, { timeout: 60000 }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        if (redirectsLeft <= 0) return reject(new Error('Too many redirects while downloading update'));
+        const nextUrl = new URL(res.headers.location, targetUrl).toString();
+        return downloadFileWithRedirects(nextUrl, destPath, onProgress, redirectsLeft - 1).then(resolve, reject);
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error(`Download failed with HTTP ${res.statusCode}`));
+      }
+
+      const total = parseInt(res.headers['content-length'] || '0', 10) || 0;
+      let received = 0;
+      const hash = crypto.createHash('sha256');
+      const file = fs.createWriteStream(destPath);
+
+      res.on('data', (chunk) => {
+        received += chunk.length;
+        hash.update(chunk);
+        if (total > 0) {
+          onProgress(Math.min(99, Math.round((received / total) * 100)));
+        }
+      });
+
+      res.pipe(file);
+      file.on('finish', () => {
+        file.close(() => resolve({ filePath: destPath, sha256: hash.digest('hex') }));
+      });
+      file.on('error', (err) => {
+        fs.rmSync(destPath, { force: true });
+        reject(err);
+      });
+    });
+    req.on('timeout', () => { req.destroy(); reject(new Error('Update download timed out')); });
+    req.on('error', reject);
+  });
+}
+
+async function checkForUpdates() {
+  const baseUrl = (process.env.LICENSE_SERVER_URL || DEFAULT_LICENSE_SERVER_URL).trim().replace(/\/+$/, '');
+  const currentVersion = app.getVersion();
+  sendStatus('checking', { currentVersion });
+
+  try {
+    const data = await fetchJson(`${baseUrl}/api/updates/latest?currentVersion=${encodeURIComponent(currentVersion)}`);
+    latestManifest = data;
+    const latestVersion = String(data.latestVersion || currentVersion);
+    const minRequiredVersion = String(data.minRequiredVersion || '1.0.0');
+    const updateAvailable = compareSemver(latestVersion, currentVersion) > 0;
+    const forceUpdate = compareSemver(minRequiredVersion, currentVersion) > 0;
+
+    if (updateAvailable || forceUpdate) {
+      sendStatus('available', {
+        currentVersion,
+        version: latestVersion,
+        minRequiredVersion,
+        forceUpdate,
+        downloadUrl: data.downloadUrl || '',
+        sha256: data.sha256 || '',
+        releaseNotes: data.releaseNotes || '',
+      });
+    } else {
+      sendStatus('up-to-date', { currentVersion, version: latestVersion });
+    }
+  } catch (err) {
+    sendStatus('error', { currentVersion, error: err?.message || 'Could not check for updates' });
+  }
+}
+
+async function downloadUpdate() {
+  if (isDownloading) return;
+  if (!latestManifest?.downloadUrl) {
+    return sendStatus('error', { error: 'No installer download URL published for this release yet.' });
+  }
+
+  isDownloading = true;
+  const version = String(latestManifest.latestVersion || 'latest').replace(/[^a-zA-Z0-9._-]/g, '');
+  const destPath = path.join(os.tmpdir(), `whatsapp-agent-update-${version}.exe`);
+  sendStatus('downloading', { version, percent: 0 });
+
+  try {
+    const { sha256 } = await downloadFileWithRedirects(latestManifest.downloadUrl, destPath, (percent) => {
+      sendStatus('downloading', { version, percent });
+    });
+
+    const expectedSha = String(latestManifest.sha256 || '').trim().toLowerCase();
+    if (expectedSha && expectedSha.length === 64 && sha256.toLowerCase() !== expectedSha) {
+      fs.rmSync(destPath, { force: true });
+      downloadedInstallerPath = null;
+      sendStatus('error', {
+        version,
+        error: 'Update installer SHA-256 verification failed. Aborted for safety.',
+      });
+      return;
+    }
+
+    downloadedInstallerPath = destPath;
+    sendStatus('downloaded', {
+      version,
+      percent: 100,
+      forceUpdate: compareSemver(latestManifest.minRequiredVersion || '1.0.0', app.getVersion()) > 0,
+    });
+  } catch (err) {
+    sendStatus('error', { version, error: err?.message || 'Update download failed.' });
+  } finally {
+    isDownloading = false;
+  }
+}
+
+function initAutoUpdater(mainWindow) {
+  activeWindow = mainWindow;
+
+  ipcMain.removeAllListeners('check-for-updates');
+  ipcMain.removeAllListeners('download-update');
+  ipcMain.removeAllListeners('install-update');
+
+  ipcMain.on('check-for-updates', () => { void checkForUpdates(); });
+  ipcMain.on('download-update', () => { void downloadUpdate(); });
+  ipcMain.on('install-update', () => {
+    if (downloadedInstallerPath && fs.existsSync(downloadedInstallerPath)) {
+      spawn(downloadedInstallerPath, [], { detached: true, stdio: 'ignore' }).unref();
+      app.quit();
+    } else {
+      sendStatus('error', { error: 'Installer not downloaded yet.' });
+    }
+  });
+
+  if (app.isPackaged) {
+    setTimeout(() => { void checkForUpdates(); }, 5000);
+    const timer = setInterval(() => { void checkForUpdates(); }, 6 * 60 * 60 * 1000);
+    if (timer.unref) timer.unref();
+  }
+}
+
+module.exports = { initAutoUpdater, compareSemver };

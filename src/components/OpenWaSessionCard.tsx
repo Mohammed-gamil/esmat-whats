@@ -50,52 +50,52 @@ export function OpenWaSessionCard({
       case 'working':
       case 'connected':
         return {
-          label: 'READY / CONNECTED',
-          className: 'bg-[#10b981]/20 text-[#10b981] border-[#10b981]/40 font-bold',
-          icon: <CheckCircle2 className="w-3.5 h-3.5 text-[#10b981]" />,
+          label: 'Connected',
+          className: 'bg-[#E7FCE3] text-[#111B21] border-[#111B21] dark:bg-[#005C4B] dark:text-[#E9EDEF] dark:border-[#00A884] font-semibold',
+          icon: <CheckCircle2 className="w-3.5 h-3.5 text-[#008069] dark:text-[#25D366]" />,
         };
       case 'qr_ready':
         return {
-          label: 'QR READY (AUTHENTICATE NOW)',
-          className: 'bg-amber-500/20 text-amber-300 border-amber-500/40 animate-pulse font-bold',
-          icon: <QrCode className="w-3.5 h-3.5 text-amber-400" />,
+          label: 'Scan QR Code',
+          className: 'wa-alert-warn font-semibold',
+          icon: <QrCode className="w-3.5 h-3.5" />,
         };
       case 'authenticating':
         return {
-          label: 'AUTHENTICATING...',
-          className: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40 animate-pulse font-semibold',
-          icon: <RefreshCw className="w-3.5 h-3.5 text-indigo-400 animate-spin" />,
+          label: 'Authenticating...',
+          className: 'bg-[var(--wa-panel-alt)] text-[var(--wa-ink)] border-[var(--wa-border-ink)] font-medium',
+          icon: <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#008069]" />,
         };
       case 'initializing':
         return {
-          label: 'INITIALIZING ENGINE...',
-          className: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40 animate-pulse font-semibold',
-          icon: <RefreshCw className="w-3.5 h-3.5 text-indigo-400 animate-spin" />,
+          label: 'Starting engine...',
+          className: 'bg-[var(--wa-panel-alt)] text-[var(--wa-ink)] border-[var(--wa-border-ink)] font-medium',
+          icon: <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#008069]" />,
         };
       case 'created':
         return {
-          label: 'CREATED (NOT STARTED)',
-          className: 'bg-[#06b6d4]/20 text-[#06b6d4] border-[#06b6d4]/40 font-medium',
-          icon: <Clock className="w-3.5 h-3.5 text-[#06b6d4]" />,
+          label: 'Created',
+          className: 'bg-[var(--wa-panel-alt)] text-[var(--wa-ink-muted)] border-[var(--wa-border-strong)] font-medium',
+          icon: <Clock className="w-3.5 h-3.5" />,
         };
       case 'disconnected':
         return {
-          label: 'DISCONNECTED / STOPPED',
-          className: 'bg-rose-500/15 text-rose-300 border-rose-500/30 font-medium',
-          icon: <AlertCircle className="w-3.5 h-3.5 text-rose-400" />,
+          label: 'Disconnected',
+          className: 'wa-alert-error font-medium',
+          icon: <AlertCircle className="w-3.5 h-3.5" />,
         };
       case 'action_required':
         return {
-          label: 'ACTION REQUIRED',
-          className: 'bg-amber-500/20 text-amber-300 border-amber-500/40 font-bold',
-          icon: <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />,
+          label: 'Action Required',
+          className: 'wa-alert-warn font-semibold',
+          icon: <AlertTriangle className="w-3.5 h-3.5" />,
         };
       case 'failed':
       default:
         return {
-          label: statusLower ? statusLower.toUpperCase() : 'FAILED',
-          className: 'bg-rose-500/25 text-rose-300 border-rose-500/40 font-bold',
-          icon: <AlertOctagon className="w-3.5 h-3.5 text-rose-400" />,
+          label: statusLower ? statusLower.toUpperCase() : 'Failed',
+          className: 'wa-alert-error font-semibold',
+          icon: <AlertOctagon className="w-3.5 h-3.5" />,
         };
     }
   };
@@ -194,26 +194,26 @@ export function OpenWaSessionCard({
   }, [session.id, statusLower]);
 
   return (
-    <div className="glass-panel rounded-2xl p-5 shadow-xl space-y-4 relative overflow-hidden flex flex-col justify-between">
+    <div className="wa-card p-6 space-y-4 relative overflow-hidden flex flex-col justify-between">
       {/* Session Title & Status Badge */}
       <div className="space-y-3">
-        <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--wa-border)] pb-3">
           <div>
-            <h3 className="text-base font-bold text-white flex items-center gap-2">
+            <h3 className="text-base font-semibold text-[var(--wa-ink)] flex items-center gap-2">
               <span>{session.name}</span>
               {session.engineLoaded && (
-                <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 text-[10px] border border-emerald-500/30 font-mono">
-                  Engine Loaded
+                <span className="px-2 py-0.5 rounded-full bg-[#E7FCE3] text-[#111B21] text-[10px] border border-[#111B21]/30 font-medium">
+                  Active
                 </span>
               )}
             </h3>
-            <span className="text-[11px] font-mono text-white/40 block max-w-[220px] truncate">
+            <span className="text-[11px] font-mono text-[var(--wa-ink-muted)] block max-w-[220px] truncate">
               ID: {session.id}
             </span>
           </div>
 
           <span
-            className={`px-2.5 py-1 rounded-xl text-[10px] font-mono border flex items-center gap-1.5 shrink-0 ${badge.className}`}
+            className={`px-3 py-1 rounded-full text-[11px] border flex items-center gap-1.5 shrink-0 ${badge.className}`}
           >
             {badge.icon}
             <span>{badge.label}</span>
@@ -221,52 +221,46 @@ export function OpenWaSessionCard({
         </div>
 
         {/* Details Grid */}
-        <div className="grid grid-cols-2 gap-2 text-xs font-mono pt-1">
-          <div className="p-2 rounded-lg bg-[#0b141a] border border-white/5 space-y-0.5">
-            <span className="text-[10px] text-white/40 block">Phone Number</span>
-            <span className="text-white font-bold flex items-center gap-1">
-              <Phone className="w-3 h-3 text-[#25D366]" />
-              {session.phone || <span className="text-white/30 italic font-normal">Not Connected</span>}
+        <div className="grid grid-cols-2 gap-2.5 text-xs pt-1">
+          <div className="p-3 rounded-xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border)] space-y-0.5">
+            <span className="text-[11px] text-[var(--wa-ink-muted)] block">Phone Number</span>
+            <span className="text-[var(--wa-ink)] font-semibold flex items-center gap-1.5">
+              <Phone className="w-3.5 h-3.5 text-[#008069] dark:text-[#25D366]" />
+              {session.phone || <span className="text-[var(--wa-ink-muted)] font-normal">Not linked</span>}
             </span>
           </div>
 
-          <div className="p-2 rounded-lg bg-[#0b141a] border border-white/5 space-y-0.5">
-            <span className="text-[10px] text-white/40 block">Push Profile Name</span>
-            <span className="text-white font-bold flex items-center gap-1">
-              <User className="w-3 h-3 text-[#06b6d4]" />
-              {session.pushName || <span className="text-white/30 italic font-normal">N/A</span>}
+          <div className="p-3 rounded-xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border)] space-y-0.5">
+            <span className="text-[11px] text-[var(--wa-ink-muted)] block">Profile Name</span>
+            <span className="text-[var(--wa-ink)] font-semibold flex items-center gap-1.5">
+              <User className="w-3.5 h-3.5 text-[#008069] dark:text-[#25D366]" />
+              {session.pushName || <span className="text-[var(--wa-ink-muted)] font-normal">N/A</span>}
             </span>
           </div>
         </div>
 
         {/* PROMINENT INLINE QR DISPLAY PANEL (When status is qr_ready) */}
         {statusLower === 'qr_ready' && (
-          <div className="p-4 rounded-2xl bg-[#0b141a] border border-amber-500/40 space-y-3 text-center shadow-lg">
-            <div className="flex items-center justify-between text-xs font-mono">
-              <span className="text-amber-400 font-bold flex items-center gap-1.5">
-                <QrCode className="w-4 h-4 animate-pulse" />
-                Scan to Authenticate:
+          <div className="p-4 rounded-2xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border-ink)] space-y-3 text-center">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-[var(--wa-ink)] font-semibold flex items-center gap-1.5">
+                <QrCode className="w-4 h-4 text-[#008069]" />
+                Scan to link device:
               </span>
               <button
                 onClick={() => setShowQrModal(true)}
-                className="text-[11px] text-amber-300 hover:text-white underline font-semibold"
+                className="text-xs wa-link font-medium cursor-pointer"
               >
-                Or Use Pairing Code
+                Use pairing code
               </button>
             </div>
 
             {/* Spacious, Unclipped Pure-White QR Box Container */}
-            <div className="relative mx-auto w-64 h-64 sm:w-72 sm:h-72 bg-white rounded-2xl p-4 shadow-[0_0_30px_rgba(245,158,11,0.25)] border border-amber-500/30 flex items-center justify-center overflow-hidden">
-              {/* Corner Target Lines */}
-              <div className="absolute top-2 left-2 w-5 h-5 border-t-4 border-l-4 border-amber-500 rounded-tl-md pointer-events-none z-10" />
-              <div className="absolute top-2 right-2 w-5 h-5 border-t-4 border-r-4 border-amber-500 rounded-tr-md pointer-events-none z-10" />
-              <div className="absolute bottom-2 left-2 w-5 h-5 border-b-4 border-l-4 border-amber-500 rounded-bl-md pointer-events-none z-10" />
-              <div className="absolute bottom-2 right-2 w-5 h-5 border-b-4 border-r-4 border-amber-500 rounded-br-md pointer-events-none z-10" />
-
+            <div className="relative mx-auto w-60 h-60 bg-white rounded-2xl p-4 border border-[var(--wa-border-strong)] flex items-center justify-center overflow-hidden">
               {inlineQrLoading && !inlineQrCode ? (
-                <div className="flex flex-col items-center justify-center space-y-2 text-slate-800">
-                  <RefreshCw className="w-8 h-8 animate-spin text-amber-500" />
-                  <span className="text-xs font-mono font-semibold">Loading QR Code...</span>
+                <div className="flex flex-col items-center justify-center space-y-2 text-[#54656F]">
+                  <RefreshCw className="w-8 h-8 animate-spin text-[#008069]" />
+                  <span className="text-xs font-medium">Loading QR Code...</span>
                 </div>
               ) : inlineQrCode ? (
                 <img
@@ -275,11 +269,11 @@ export function OpenWaSessionCard({
                   className="w-full h-full object-contain block mx-auto rounded-lg"
                 />
               ) : (
-                <span className="text-xs text-slate-500">QR Code Generating...</span>
+                <span className="text-xs text-[#54656F]">QR Code Generating...</span>
               )}
             </div>
 
-            <p className="text-[11px] text-slate-300">
+            <p className="text-[11px] text-[var(--wa-ink-muted)]">
               Open WhatsApp on phone &gt; Linked Devices &gt; Scan QR code above
             </p>
           </div>
@@ -287,49 +281,46 @@ export function OpenWaSessionCard({
 
         {/* Error message callout if present */}
         {session.lastError && (
-          <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[11px] flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+          <div className="p-3 rounded-xl wa-alert-error text-[11px] flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span className="break-all">{session.lastError}</span>
           </div>
         )}
       </div>
 
       {/* Action Buttons Row */}
-      <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2 flex-wrap">
+      <div className="pt-3 border-t border-[var(--wa-border)] flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Start Button */}
           {statusLower === 'created' || statusLower === 'disconnected' || !session.engineLoaded ? (
             <button
               onClick={handleStart}
               disabled={loadingAction !== null}
-              className="px-3 py-1.5 text-xs font-bold rounded-lg bg-brand-gradient hover:opacity-90 text-white disabled:opacity-40 transition-all flex items-center gap-1.5 shadow-md"
+              className="px-4 py-1.5 text-xs wa-pill-primary disabled:opacity-40 flex items-center gap-1.5 cursor-pointer"
             >
               {loadingAction === 'start' ? (
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Play className="w-3.5 h-3.5 fill-white" />
+                <Play className="w-3.5 h-3.5 fill-current" />
               )}
-              <span>Start Engine</span>
+              <span>Start Session</span>
             </button>
           ) : null}
 
-          {/* QR Code / Pairing Code Authenticate Button */}
           {statusLower === 'qr_ready' || statusLower === 'initializing' ? (
             <button
               onClick={() => setShowQrModal(true)}
-              className="px-3 py-1.5 text-xs font-bold rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0b141a] font-bold transition-all flex items-center gap-1.5 shadow-md animate-bounce"
+              className="px-4 py-1.5 text-xs wa-pill-primary flex items-center gap-1.5 cursor-pointer"
             >
               <QrCode className="w-3.5 h-3.5" />
-              <span>Scan QR / Pairing Code</span>
+              <span>Scan QR / Pair</span>
             </button>
           ) : null}
 
-          {/* Disconnect / Stop Action (Visually Distinct Amber Outline Button) */}
           {session.engineLoaded || statusLower === 'ready' || statusLower === 'authenticating' ? (
             <button
               onClick={handleStop}
               disabled={loadingAction !== null}
-              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/40 text-amber-300 disabled:opacity-40 transition-all flex items-center gap-1.5"
+              className="px-3.5 py-1.5 text-xs wa-pill-secondary disabled:opacity-40 flex items-center gap-1.5 cursor-pointer"
               title="Stop engine process (keeps session record)"
             >
               {loadingAction === 'stop' ? (
@@ -337,16 +328,15 @@ export function OpenWaSessionCard({
               ) : (
                 <LogOut className="w-3.5 h-3.5" />
               )}
-              <span>Disconnect / Stop</span>
+              <span>Disconnect</span>
             </button>
           ) : null}
         </div>
 
-        {/* Destructive Delete Action (Visually Distinct Red Button with Dialog) */}
         <button
           onClick={() => setShowDeleteConfirm(true)}
           disabled={loadingAction !== null}
-          className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 hover:border-rose-500/60 disabled:opacity-40 transition-all flex items-center gap-1.5"
+          className="px-3.5 py-1.5 text-xs rounded-full wa-alert-error font-medium hover:opacity-90 disabled:opacity-40 transition-opacity flex items-center gap-1.5 cursor-pointer"
           title="Delete session permanently"
         >
           <Trash2 className="w-3.5 h-3.5" />
@@ -367,36 +357,37 @@ export function OpenWaSessionCard({
 
       {/* Delete Confirmation Modal Dialog */}
       {showDeleteConfirm && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#111b21] border border-rose-500/40 rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center gap-3 text-rose-400">
-              <AlertTriangle className="w-6 h-6 shrink-0" />
-              <h4 className="text-base font-bold text-white">Delete Session?</h4>
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="wa-card max-w-sm w-full p-6 space-y-4">
+            <div className="flex items-center gap-3 text-[#991B1B] dark:text-[#FECDD3]">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <h4 className="text-base font-semibold text-[var(--wa-ink)]">Delete session?</h4>
             </div>
 
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Are you sure you want to permanently delete session{' '}
-              <strong className="text-white font-mono">{session.name}</strong> ({session.id})? This will un-register the session from the WhatsApp Gateway and cannot be undone.
+            <p className="text-xs text-[var(--wa-ink-muted)] leading-relaxed">
+              Permanently delete session{' '}
+              <strong className="text-[var(--wa-ink)] font-mono">{session.name}</strong> ({session.id})?
+              This unregisters it from the WhatsApp Gateway.
             </p>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--wa-border)]">
               <button
                 onClick={() => setShowDeleteConfirm(false)}
-                className="px-4 py-2 text-xs font-medium text-white/60 hover:text-white"
+                className="px-4 py-2 text-xs wa-pill-secondary cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 onClick={handleDelete}
                 disabled={loadingAction === 'delete'}
-                className="px-4 py-2 text-xs font-bold rounded-xl bg-rose-600 hover:bg-rose-500 text-white disabled:opacity-50 transition-colors flex items-center gap-1.5"
+                className="px-4 py-2 text-xs font-semibold rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 {loadingAction === 'delete' ? (
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                 ) : (
                   <Trash2 className="w-3.5 h-3.5" />
                 )}
-                <span>Confirm Delete</span>
+                <span>Delete</span>
               </button>
             </div>
           </div>

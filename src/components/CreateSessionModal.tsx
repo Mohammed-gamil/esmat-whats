@@ -64,18 +64,18 @@ export function CreateSessionModal({
 
   return (
     <ModalDialog open onClose={onClose} labelledBy="create-session-modal-title">
-      <div className="bg-[#111b21] border border-white/15 rounded-2xl w-[92vw] max-w-md p-6 space-y-5 shadow-2xl relative overflow-hidden">
+      <div className="wa-card w-[92vw] max-w-md p-7 space-y-5 relative overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/10 pb-4">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#00a884]/15 border border-[#00a884]/35 flex items-center justify-center text-[#25D366]">
+        <div className="flex items-center justify-between border-b border-[var(--wa-border)] pb-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-[#E7FCE3] dark:bg-[#005C4B] border border-[var(--wa-border-ink)] flex items-center justify-center text-[var(--wa-ink)]">
               <Plus className="w-5 h-5" />
             </div>
             <div>
-              <h3 id="create-session-modal-title" className="text-base font-bold text-[#e9edef]">
-                Create WhatsApp Session
+              <h3 id="create-session-modal-title" className="text-[18px] font-normal text-[var(--wa-ink)]">
+                Create WhatsApp session
               </h3>
-              <p className="text-xs text-[#8696a0]">Register a new WhatsApp Gateway session instance</p>
+              <p className="text-xs text-[var(--wa-ink-muted)]">Register a new WhatsApp Gateway instance</p>
             </div>
           </div>
 
@@ -83,29 +83,29 @@ export function CreateSessionModal({
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="p-1.5 rounded-lg bg-[#202c33] hover:bg-white/10 text-[#8696a0] hover:text-[#e9edef] transition-colors"
+            className="p-2 rounded-full bg-[var(--wa-panel-alt)] hover:bg-[var(--wa-active)] text-[var(--wa-ink-muted)] transition-colors cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Safety Note Warning Callout Box */}
-        <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-200 text-xs space-y-1">
-          <div className="flex items-center gap-2 font-bold text-amber-100">
-            <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>WhatsApp Safety &amp; Ban Risk Notice</span>
+        <div className="p-4 rounded-2xl wa-alert-warn text-xs space-y-1">
+          <div className="flex items-center gap-2 font-semibold">
+            <ShieldAlert className="w-4 h-4 shrink-0" />
+            <span>WhatsApp Safety Notice</span>
           </div>
-          <p className="text-[11px] text-amber-200/90 leading-relaxed pl-6">
-            This tool operates WhatsApp via an unofficial Web protocol. We strongly recommend linking a{' '}
-            <strong className="text-white underline">dedicated or burner phone number</strong> rather than your primary personal account to mitigate potential ban risks.
+          <p className="text-xs leading-relaxed pl-6">
+            We recommend linking a{' '}
+            <strong className="underline">dedicated phone number</strong> rather than your primary personal account.
           </p>
         </div>
 
         {/* Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label htmlFor="session-name-input" className="text-xs font-semibold text-[#e9edef] block mb-1">
-              Session Name * (Alphanumeric &amp; Hyphens only)
+            <label htmlFor="session-name-input" className="text-xs font-semibold text-[var(--wa-ink)] block mb-1.5">
+              Session name (letters, numbers &amp; hyphens)
             </label>
             <input
               id="session-name-input"
@@ -115,44 +115,44 @@ export function CreateSessionModal({
               onChange={(e) => setSessionNameInput(e.target.value)}
               placeholder="e.g., sales-agent-1"
               maxLength={50}
-              className="w-full bg-[#0b141a] border border-white/10 rounded-xl p-3 text-xs text-[#e9edef] font-mono focus:outline-none focus:border-[#00a884]"
+              className="w-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] rounded-xl p-3 text-xs text-[var(--wa-ink)] font-mono focus:outline-none focus:border-[#008069]"
             />
-            <span className="text-[10px] text-[#8696a0] mt-1 block">
+            <span className="text-[11px] text-[var(--wa-ink-muted)] mt-1 block">
               3 to 50 characters. Used as unique identifier on the gateway.
             </span>
           </div>
 
           {/* Error Message */}
           {errorMessage && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2" role="alert">
-              <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+            <div className="p-3 rounded-xl wa-alert-error text-xs flex items-center gap-2" role="alert">
+              <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{errorMessage}</span>
             </div>
           )}
 
           {/* Footer Buttons */}
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[var(--wa-border)]">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-medium text-[#8696a0] hover:text-[#e9edef]"
+              className="px-4 py-2 text-xs wa-pill-secondary cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={loading || !sessionNameInput.trim()}
-              className="px-5 py-2.5 text-xs font-bold rounded-xl bg-brand-gradient hover:opacity-90 text-white disabled:opacity-40 transition-all shadow-md flex items-center gap-2"
+              className="px-5 py-2 text-xs wa-pill-primary disabled:opacity-40 flex items-center gap-2 cursor-pointer"
             >
               {loading ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Creating Session...</span>
+                  <span>Creating...</span>
                 </>
               ) : (
                 <>
                   <Plus className="w-4 h-4" />
-                  <span>Create Session</span>
+                  <span>Create session</span>
                 </>
               )}
             </button>

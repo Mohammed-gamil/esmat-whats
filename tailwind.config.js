@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
+  darkMode: ['selector', '[data-theme="dark"]'],
   content: [
     "./src/pages/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/components/**/*.{js,ts,jsx,tsx,mdx}",
@@ -8,26 +9,26 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        background: "#0b141a",
-        foreground: "#e9edef",
-        brand: {
-          DEFAULT: "#00a884",
-          bright: "#25D366",
-          light: "#25D366",
-          dark: "#008069",
-        },
+        background: "var(--wa-app-bg)",
         surface: {
-          DEFAULT: "#0b141a",
-          card: "#111b21",
-          elevated: "#202c33",
-          deep: "#0b141a",
-          footer: "#091014",
+          DEFAULT: "var(--wa-panel)",
+          light: "var(--wa-panel-alt)",
+          elevated: "var(--wa-rail)",
+        },
+        brand: {
+          DEFAULT: "#25D366",
+          teal: "#008069",
+          dark: "#075E54",
+          light: "#E7FCE3",
         },
         ink: {
-          DEFAULT: "#e9edef",
-          dim: "#8696a0",
+          DEFAULT: "var(--wa-ink)",
+          secondary: "var(--wa-ink-muted)",
+          muted: "var(--wa-ink-muted)",
         },
-        rim: "rgba(134, 150, 160, 0.18)",
+      },
+      fontFamily: {
+        sans: ["Segoe UI", "Helvetica Neue", "system-ui", "-apple-system", "BlinkMacSystemFont", "Roboto", "sans-serif"],
       },
     },
   },

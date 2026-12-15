@@ -13,7 +13,14 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className="bg-[#0b141a] text-[#e9edef] min-h-screen antialiased" suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{if(localStorage.getItem('wa_ui_theme')==='dark'){document.documentElement.setAttribute('data-theme','dark');}}catch(e){}})();`,
+          }}
+        />
+      </head>
+      <body className="min-h-screen antialiased bg-[var(--wa-app-bg)] text-[var(--wa-ink)]" suppressHydrationWarning>
         {children}
       </body>
     </html>

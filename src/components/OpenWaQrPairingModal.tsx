@@ -6,14 +6,13 @@ import {
   Phone,
   RefreshCw,
   X,
-  CheckCircle2,
   AlertCircle,
   Copy,
   Check,
-  Smartphone,
-  Info,
+  ChevronRight,
+  Lock,
 } from 'lucide-react';
-import { OpenWaSessionDto, QrCodeResponseDto } from '@/types/openwa-session';
+import { OpenWaSessionDto } from '@/types/openwa-session';
 import { OpenWaClient } from '@/lib/openwa-client';
 import { ModalDialog } from './ui/ModalDialog';
 
@@ -34,13 +33,11 @@ export function OpenWaQrPairingModal({
 }: OpenWaQrPairingModalProps) {
   const [activeTab, setActiveTab] = useState<'qr' | 'pairing'>('qr');
 
-  // QR State
   const [qrCodeData, setQrCodeData] = useState<string | null>(null);
   const [loadingQr, setLoadingQr] = useState<boolean>(true);
   const [qrError, setQrError] = useState<string | null>(null);
   const [qrRefreshSeconds, setQrRefreshSeconds] = useState<number>(20);
 
-  // Pairing Code State
   const [phoneNumberInput, setPhoneNumberInput] = useState<string>('');
   const [pairingCodeResult, setPairingCodeResult] = useState<string | null>(null);
   const [pairingLoading, setPairingLoading] = useState<boolean>(false);
@@ -51,7 +48,6 @@ export function OpenWaQrPairingModal({
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const client = new OpenWaClient(baseUrl, apiKey);
 
-  // Fetch QR Code function
   const fetchQr = async () => {
     setLoadingQr(true);
     setQrError(null);
@@ -70,7 +66,6 @@ export function OpenWaQrPairingModal({
     }
   };
 
-  // Setup QR polling interval (every 20 seconds while status is qr_ready)
   useEffect(() => {
     fetchQr();
 
@@ -88,13 +83,12 @@ export function OpenWaQrPairingModal({
     };
   }, [session.id]);
 
-  // Request Pairing Code
   const handleRequestPairingCode = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanPhone = phoneNumberInput.replace(/[^0-9]/g, '');
     if (!cleanPhone || cleanPhone.length < 6 || cleanPhone.length > 15) {
       setPairingError(
-        'Phone number must contain 6 to 15 digits in international format (e.g. 628123456789 or 14155550123).'
+        'Phone number must contain 6 to 15 digits in international format (e.g. 201012345678 or 14155550123).'
       );
       return;
     }
@@ -127,209 +121,192 @@ export function OpenWaQrPairingModal({
 
   return (
     <ModalDialog open onClose={onClose} labelledBy="qr-pairing-modal-title">
-      <div className="bg-[#111b21] border border-white/15 rounded-2xl w-[92vw] max-w-lg p-6 space-y-5 shadow-2xl relative overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/10 pb-4">
-          <div>
-            <h3 id="qr-pairing-modal-title" className="text-base font-bold text-[#e9edef] flex items-center gap-2">
-              <QrIcon className="w-5 h-5 text-[#25D366]" />
-              <span>Authenticate WhatsApp Session</span>
-            </h3>
-            <p className="text-xs text-[#8696a0] mt-0.5 font-mono">
-              Session Name: <span className="text-[#25D366] font-bold">{session.name}</span> ({session.id})
-            </p>
-          </div>
+      <div className="bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] rounded-[24px] w-[94vw] max-w-[740px] p-7 md:p-9 space-y-6 shadow-2xl relative">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close dialog"
+          className="absolute top-5 right-5 p-2 rounded-full bg-[var(--wa-panel-alt)] hover:bg-[var(--wa-active)] text-[var(--wa-ink-muted)] transition-colors cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close dialog"
-            className="p-1.5 rounded-lg bg-[#202c33] hover:bg-white/10 text-[#8696a0] hover:text-[#e9edef] transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+        {activeTab === 'qr' ? (
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
+            {/* Left Side matching WhatsApp Web Screenshot */}
+            <div className="md:col-span-7 space-y-6">
+              <div>
+                <h3 id="qr-pairing-modal-title" className="text-[26px] font-normal text-[var(--wa-ink)]">
+                  Scan to log in
+                </h3>
+                <p className="text-xs text-[var(--wa-ink-muted)] mt-1 font-mono">
+                  Session: <span className="font-semibold text-[#008069]">{session.name}</span>
+                </p>
+              </div>
 
-        {/* Tab Toggle: QR Code vs Pairing Code */}
-        <div className="flex items-center gap-2 p-1 rounded-xl bg-[#0b141a] border border-white/10">
-          <button
-            onClick={() => setActiveTab('qr')}
-            className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-2 ${
-              activeTab === 'qr'
-                ? 'bg-brand-gradient text-white shadow-md'
-                : 'text-white/60 hover:text-white'
-            }`}
-          >
-            <QrIcon className="w-4 h-4" />
-            <span>Scan QR Code</span>
-          </button>
+              <ol className="relative space-y-5 text-sm text-[var(--wa-ink)] pl-1">
+                <div className="absolute left-[13px] top-4 bottom-4 w-[1px] bg-[var(--wa-border-strong)]" />
+                <li className="relative flex items-start gap-3.5">
+                  <span className="w-6 h-6 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] text-xs font-semibold flex items-center justify-center shrink-0 z-10">
+                    1
+                  </span>
+                  <span className="pt-0.5">Open WhatsApp on your phone</span>
+                </li>
+                <li className="relative flex items-start gap-3.5">
+                  <span className="w-6 h-6 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] text-xs font-semibold flex items-center justify-center shrink-0 z-10">
+                    2
+                  </span>
+                  <span className="pt-0.5">
+                    Tap <strong>Menu</strong> or <strong>Settings</strong> and select{' '}
+                    <strong>Linked Devices</strong>
+                  </span>
+                </li>
+                <li className="relative flex items-start gap-3.5">
+                  <span className="w-6 h-6 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] text-xs font-semibold flex items-center justify-center shrink-0 z-10">
+                    3
+                  </span>
+                  <span className="pt-0.5">
+                    Tap <strong>Link a device</strong> and point your phone at this QR code
+                  </span>
+                </li>
+              </ol>
 
-          <button
-            onClick={() => setActiveTab('pairing')}
-            className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-2 ${
-              activeTab === 'pairing'
-                ? 'bg-brand-gradient text-white shadow-md'
-                : 'text-white/60 hover:text-white'
-            }`}
-          >
-            <Smartphone className="w-4 h-4" />
-            <span>8-Digit Pairing Code</span>
-          </button>
-        </div>
+              <div className="pt-2 flex items-center justify-between text-xs">
+                <span className="text-[var(--wa-ink-muted)] flex items-center gap-1.5">
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingQr ? 'animate-spin text-[#008069]' : ''}`} />
+                  Refreshes in {qrRefreshSeconds}s
+                </span>
+                <button
+                  type="button"
+                  onClick={fetchQr}
+                  disabled={loadingQr}
+                  className="text-[#008069] font-semibold hover:underline cursor-pointer"
+                >
+                  Refresh QR
+                </button>
+              </div>
+            </div>
 
-        {/* Tab 1: QR Code View */}
-        {activeTab === 'qr' && (
-          <div className="space-y-4 text-center">
-            <style>{`
-              @keyframes qrScanLine {
-                0% { top: 6%; opacity: 0; }
-                15% { opacity: 0.9; }
-                85% { opacity: 0.9; }
-                100% { top: 90%; opacity: 0; }
-              }
-              .animate-qr-scan {
-                animation: qrScanLine 2.5s ease-in-out infinite;
-              }
-            `}</style>
-
-            <p className="text-xs text-slate-300">
-              Open WhatsApp on your mobile phone &gt; Settings &gt; Linked Devices &gt; Link a Device, and scan the QR code below:
-            </p>
-
-            {/* Spacious, High-Res QR Card with Target Brackets & Laser Scan */}
-            <div className="relative mx-auto w-72 h-72 sm:w-80 sm:h-80 bg-white rounded-3xl p-5 border border-white/20 shadow-[0_0_50px_rgba(0,168,132,0.25)] flex items-center justify-center overflow-hidden">
-              {/* High-tech Corner Target Brackets */}
-              <div className="absolute top-2 left-2 w-6 h-6 border-t-4 border-l-4 border-[#00a884] rounded-tl-xl pointer-events-none z-10" />
-              <div className="absolute top-2 right-2 w-6 h-6 border-t-4 border-r-4 border-[#00a884] rounded-tr-xl pointer-events-none z-10" />
-              <div className="absolute bottom-2 left-2 w-6 h-6 border-b-4 border-l-4 border-[#00a884] rounded-bl-xl pointer-events-none z-10" />
-              <div className="absolute bottom-2 right-2 w-6 h-6 border-b-4 border-r-4 border-[#00a884] rounded-br-xl pointer-events-none z-10" />
-
-              {loadingQr && !qrCodeData ? (
-                <div className="flex flex-col items-center justify-center text-slate-800 space-y-3">
-                  <RefreshCw className="w-10 h-10 animate-spin text-[#00a884]" />
-                  <span className="text-xs font-mono font-semibold text-slate-600">Generating HD QR Code...</span>
-                </div>
-              ) : qrError && !qrCodeData ? (
-                <div className="p-4 text-center text-xs text-rose-600 space-y-3">
-                  <AlertCircle className="w-8 h-8 mx-auto text-rose-500" />
-                  <span className="block font-medium">{qrError}</span>
-                  <button
-                    onClick={fetchQr}
-                    className="px-4 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg font-bold text-xs shadow-sm transition-all"
-                  >
-                    Retry Fetching QR
-                  </button>
-                </div>
-              ) : qrCodeData ? (
-                <div className="relative w-full h-full flex items-center justify-center">
+            {/* Right Side: Clean Crisp QR Card */}
+            <div className="md:col-span-5 flex flex-col items-center space-y-4">
+              <div className="w-60 h-60 bg-white rounded-2xl p-3 border border-[var(--wa-border-strong)] flex items-center justify-center overflow-hidden">
+                {loadingQr && !qrCodeData ? (
+                  <div className="flex flex-col items-center justify-center text-[#54656F] space-y-2.5">
+                    <RefreshCw className="w-8 h-8 animate-spin text-[#008069]" />
+                    <span className="text-xs font-medium">Loading QR code...</span>
+                  </div>
+                ) : qrError && !qrCodeData ? (
+                  <div className="p-3 text-center text-xs text-[#EA0038] space-y-2.5">
+                    <AlertCircle className="w-7 h-7 mx-auto" />
+                    <span className="block">{qrError}</span>
+                    <button
+                      type="button"
+                      onClick={fetchQr}
+                      className="px-4 py-1.5 bg-[#25D366] text-[#111B21] rounded-full font-semibold text-xs border border-[#111B21] cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : qrCodeData ? (
                   <img
                     src={qrCodeData}
                     alt="WhatsApp Gateway QR Code"
-                    className="w-full h-full object-contain block mx-auto rounded-xl"
+                    className="w-full h-full object-contain block rounded-lg"
                   />
-                  {/* Subtle Laser Scanner Animation Line */}
-                  <div className="absolute left-1 right-1 h-1 bg-gradient-to-r from-transparent via-[#25D366] to-transparent shadow-[0_0_12px_#25D366] animate-qr-scan pointer-events-none z-20" />
-                </div>
-              ) : (
-                <span className="text-xs text-slate-500">QR Code Unavailable</span>
-              )}
+                ) : (
+                  <span className="text-xs text-[#54656F]">QR Code Unavailable</span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('pairing')}
+                className="text-sm font-medium text-[#008069] hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                Log in with phone number <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-5 max-w-md mx-auto py-2">
+            <div>
+              <h3 id="qr-pairing-modal-title" className="text-[24px] font-normal text-[var(--wa-ink)]">
+                Enter phone number
+              </h3>
+              <p className="text-xs text-[var(--wa-ink-muted)] mt-1">
+                Select country code and enter your WhatsApp phone number (digits only, no +).
+              </p>
             </div>
 
-            {/* QR Refetch Counter */}
-            <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-[#0b141a] border border-white/10 text-xs font-mono">
-              <span className="text-[#8696a0] flex items-center gap-2">
-                <RefreshCw className={`w-4 h-4 ${loadingQr ? 'animate-spin text-[#25D366]' : 'text-[#8696a0]'}`} />
-                Auto-refreshes in <span className="text-[#25D366] font-bold">{qrRefreshSeconds}s</span>
-              </span>
+            <form onSubmit={handleRequestPairingCode} className="space-y-3">
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Phone className="w-4 h-4 text-[var(--wa-ink-muted)] absolute left-3.5 top-3" />
+                  <input
+                    type="text"
+                    value={phoneNumberInput}
+                    onChange={(e) => setPhoneNumberInput(e.target.value)}
+                    placeholder="e.g. 201012345678"
+                    className="w-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] rounded-xl pl-10 pr-3 py-2.5 text-sm text-[var(--wa-ink)] font-mono focus:outline-none focus:border-[#008069]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={pairingLoading || !phoneNumberInput.trim()}
+                  className="px-5 py-2.5 text-xs font-semibold rounded-full bg-[#25D366] hover:bg-[#1EBE5D] text-[#111B21] border border-[#111B21] disabled:opacity-40 cursor-pointer shrink-0"
+                >
+                  {pairingLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : 'Next'}
+                </button>
+              </div>
+            </form>
+
+            {pairingError && (
+              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-[#EA0038] dark:text-red-300 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{pairingError}</span>
+              </div>
+            )}
+
+            {pairingCodeResult && (
+              <div className="p-4 rounded-2xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] text-center space-y-2.5">
+                <span className="text-[11px] text-[var(--wa-ink-muted)] font-semibold uppercase block">
+                  Enter code on phone:
+                </span>
+                <div className="flex items-center justify-center gap-2.5">
+                  <span className="text-2xl font-bold font-mono tracking-widest text-[#111B21] dark:text-[#E9EDEF] bg-[var(--wa-panel)] px-4 py-2 rounded-xl border border-[var(--wa-border-ink)]">
+                    {pairingCodeResult.slice(0, 4)} - {pairingCodeResult.slice(4)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyPairingCode}
+                    className="p-2.5 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] hover:bg-[var(--wa-active)] text-[var(--wa-ink)] cursor-pointer"
+                    title="Copy code"
+                  >
+                    {copiedCode ? <Check className="w-4 h-4 text-[#008069]" /> : <Copy className="w-4 h-4" />}
+                  </button>
+                </div>
+                <p className="text-[11px] text-[var(--wa-ink-muted)]">
+                  WhatsApp &gt; Linked Devices &gt; Link a Device &gt; Link with phone number instead.
+                </p>
+              </div>
+            )}
+
+            <div className="text-center pt-1">
               <button
-                onClick={fetchQr}
-                disabled={loadingQr}
-                className="text-[#25D366] hover:text-[#e9edef] font-bold underline transition-colors"
+                type="button"
+                onClick={() => setActiveTab('qr')}
+                className="text-xs font-medium text-[#008069] hover:underline inline-flex items-center gap-1 cursor-pointer"
               >
-                Refresh Now
+                <QrIcon className="w-3.5 h-3.5" />
+                Log in with QR code instead
               </button>
             </div>
           </div>
         )}
 
-        {/* Tab 2: 8-Digit Pairing Code Fallback */}
-        {activeTab === 'pairing' && (
-          <div className="space-y-4">
-            <p className="text-xs text-slate-300">
-              Link via Phone Number: Enter your WhatsApp phone number to request an 8-character pairing code:
-            </p>
-
-            <form onSubmit={handleRequestPairingCode} className="space-y-3">
-              <div>
-                <label className="text-xs font-semibold text-slate-200 block mb-1">
-                  Phone Number (International digits only, no + or spaces):
-                </label>
-                <div className="flex items-center gap-2">
-                  <div className="relative flex-1">
-                    <Phone className="w-4 h-4 text-white/40 absolute left-3 top-3" />
-                    <input
-                      type="text"
-                      value={phoneNumberInput}
-                      onChange={(e) => setPhoneNumberInput(e.target.value)}
-                      placeholder="e.g. 628123456789 or 14155550123"
-                      className="w-full bg-[#0b141a] border border-white/10 rounded-xl pl-9 pr-3 py-2.5 text-xs text-[#e9edef] font-mono focus:outline-none focus:border-[#00a884]"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={pairingLoading || !phoneNumberInput.trim()}
-                    className="px-4 py-2.5 text-xs font-bold rounded-xl bg-brand-gradient hover:opacity-90 text-white disabled:opacity-40 transition-all flex items-center gap-1.5 shrink-0"
-                  >
-                    {pairingLoading ? (
-                      <RefreshCw className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <span>Get Code</span>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </form>
-
-            {/* Error Message */}
-            {pairingError && (
-              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                <span>{pairingError}</span>
-              </div>
-            )}
-
-            {/* Formatted Pairing Code Result Display */}
-            {pairingCodeResult && (
-              <div className="p-4 rounded-xl bg-[#0b141a] border border-[#00a884]/40 text-center space-y-2">
-                <span className="text-[11px] text-[#8696a0] uppercase font-mono block">
-                  Your 8-Character WhatsApp Pairing Code:
-                </span>
-                <div className="flex items-center justify-center gap-3">
-                  <span className="text-2xl font-black font-mono tracking-widest text-[#25D366] bg-[#00a884]/10 px-4 py-2 rounded-xl border border-[#00a884]/30">
-                    {pairingCodeResult.slice(0, 4)} - {pairingCodeResult.slice(4)}
-                  </span>
-                  <button
-                    onClick={handleCopyPairingCode}
-                    className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-[#e9edef] transition-colors"
-                    title="Copy code"
-                  >
-                    {copiedCode ? <Check className="w-5 h-5 text-[#25D366]" /> : <Copy className="w-5 h-5" />}
-                  </button>
-                </div>
-                <p className="text-[11px] text-[#8696a0]">
-                  Open WhatsApp on phone &gt; Linked Devices &gt; Link with phone number instead &gt; Type code above.
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Footer info note */}
-        <div className="p-3 rounded-xl bg-[#0b141a] border border-white/5 text-[11px] text-[#8696a0] flex items-start gap-2">
-          <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-          <span>
-            Once linked, WhatsApp session status will automatically transition from <code className="text-amber-300">qr_ready</code> to <code className="text-[#25D366] font-bold">ready</code>.
-          </span>
+        <div className="pt-2 border-t border-[var(--wa-border)] flex items-center justify-center gap-1.5 text-[11px] text-[var(--wa-ink-muted)]">
+          <Lock className="w-3 h-3" />
+          <span>Status updates automatically from qr_ready to ready once scanned.</span>
         </div>
       </div>
     </ModalDialog>

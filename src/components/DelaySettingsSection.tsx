@@ -124,47 +124,47 @@ export function DelaySettingsSection({
   );
 
   return (
-    <div className="glass-panel rounded-2xl p-6 shadow-2xl space-y-6">
+    <div className="wa-card p-6 md:p-7 space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#00a884]/15 border border-[#00a884]/35 flex items-center justify-center text-[#25D366] font-bold shadow-inner">
-            <Clock className="w-5 h-5" />
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--wa-border)] pb-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-8 h-8 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] flex items-center justify-center text-sm font-semibold text-[var(--wa-ink)] shrink-0">
+            4
           </div>
           <div>
-            <h2 className="text-lg font-bold text-white flex items-center gap-2 flex-wrap">
-              <span>Step 4: Anti-Ban Pacing, Session & Scheduler</span>
-              <span className="px-2.5 py-0.5 rounded-full bg-[#00a884]/15 text-[#25D366] text-xs border border-[#00a884]/35 font-mono font-semibold">
-                {minSec}s–{maxSec}s Jitter Active
+            <h2 className="text-[20px] font-normal text-[var(--wa-ink)] flex items-center gap-2.5 flex-wrap">
+              <span>Anti-ban pacing, session &amp; schedule</span>
+              <span className="px-3 py-0.5 rounded-full bg-[#E7FCE3] text-[#111B21] border border-[#111B21]/30 text-xs font-medium">
+                {minSec}s–{maxSec}s jitter
               </span>
             </h2>
-            <p className="text-xs text-white/50">
-              Choose sending session, country prefix, randomized anti-ban delay range, batch cool-downs, or schedule launch time.
+            <p className="text-xs text-[var(--wa-ink-muted)] mt-0.5">
+              Select sending session, country code prefix, randomized delay range, and optional schedule.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#10b981]/15 border border-[#10b981]/30 text-[#10b981] text-xs font-medium shrink-0">
-          <ShieldCheck className="w-4 h-4 text-[#10b981] shrink-0" />
-          <span>Anti-Ban Guardrails Active</span>
+        <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full wa-alert-mint text-xs font-medium shrink-0">
+          <ShieldCheck className="w-4 h-4 shrink-0 text-[#008069] dark:text-[#25D366]" />
+          <span>Anti-ban protection active</span>
         </div>
       </div>
 
       {/* Top Row: Session Picker, Country Code & Campaign Scheduler */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* Session Picker */}
-        <div className="p-4 rounded-xl bg-[#0b141a] border border-white/10 space-y-2">
+        <div className="p-4 wa-card-soft space-y-2">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-              <Smartphone className="w-4 h-4 text-[#10b981]" />
-              <span>Sending WhatsApp Session</span>
+            <label className="text-xs font-semibold text-[var(--wa-ink)] flex items-center gap-1.5">
+              <Smartphone className="w-4 h-4 text-[#008069]" />
+              <span>Sending session</span>
             </label>
             {onRefreshSessions && (
               <button
                 type="button"
                 onClick={onRefreshSessions}
                 disabled={sessionsLoading}
-                className="text-[11px] text-cyan-400 hover:text-cyan-300 flex items-center gap-1 cursor-pointer"
+                className="text-xs wa-link flex items-center gap-1 cursor-pointer"
                 title="Refresh connected sessions"
               >
                 <RefreshCw className={`w-3 h-3 ${sessionsLoading ? 'animate-spin' : ''}`} />
@@ -176,53 +176,53 @@ export function DelaySettingsSection({
           <select
             value={selectedSessionId}
             onChange={(e) => onChangeSessionId(e.target.value)}
-            className="w-full bg-[#111b21] border border-white/10 text-white text-xs rounded-lg px-3 py-2 font-mono focus:outline-none focus:border-[#00a884]"
+            className="w-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] text-[var(--wa-ink)] text-xs rounded-xl px-3 py-2 focus:outline-none focus:border-[#008069]"
           >
-            <option value="">Auto-Pick First Connected Session</option>
+            <option value="">Auto-pick first connected session</option>
             {sessions.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name} ({s.phone || s.status}) — {isSessionConnected(s.status) ? 'READY' : s.status.toUpperCase()}
+                {s.name} ({s.phone || s.status}) — {isSessionConnected(s.status) ? 'Ready' : s.status}
               </option>
             ))}
           </select>
 
-          <p className="text-[10px] text-white/45 font-mono">
+          <p className="text-[11px] text-[var(--wa-ink-muted)]">
             {selectedSessionId
               ? selectedSessionObj
                 ? isSessionConnected(selectedSessionObj.status)
-                  ? `✓ Selected: ${selectedSessionObj.name} (${selectedSessionObj.phone || 'Connected'})`
-                  : `⚠ Session status is "${selectedSessionObj.status}"`
+                  ? `Selected: ${selectedSessionObj.name} (${selectedSessionObj.phone || 'Connected'})`
+                  : `Session status is "${selectedSessionObj.status}"`
                 : `Session ID: ${selectedSessionId}`
               : sessions.some((s) => isSessionConnected(s.status))
-              ? `✓ ${sessions.filter((s) => isSessionConnected(s.status)).length} active session(s) ready`
-              : '⚠ No connected session detected — connect in WhatsApp Sessions tab'}
+              ? `${sessions.filter((s) => isSessionConnected(s.status)).length} active session(s) ready`
+              : 'No connected session detected — link one in Sessions'}
           </p>
         </div>
 
         {/* Default Country Code */}
-        <div className="p-4 rounded-xl bg-[#0b141a] border border-white/10 space-y-2">
+        <div className="p-4 wa-card-soft space-y-2">
           <CountryCodeSelector
             value={defaultCountryCode || AUTO_COUNTRY_CODE}
             onChange={onChangeCountryCode}
-            label="Default Country Code"
-            helperText="Auto-detects world keys with +/00 or applies selected country when numbers lack a prefix."
+            label="Default country code"
+            helperText="Auto-detects numbers with +/00 or uses selected country."
           />
         </div>
 
         {/* Campaign Scheduler */}
-        <div className="p-4 rounded-xl bg-[#0b141a] border border-white/10 space-y-2">
+        <div className="p-4 wa-card-soft space-y-2">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-              <CalendarClock className="w-4 h-4 text-[#25D366]" />
-              <span>Campaign Schedule</span>
+            <label className="text-xs font-semibold text-[var(--wa-ink)] flex items-center gap-1.5">
+              <CalendarClock className="w-4 h-4 text-[#008069]" />
+              <span>Schedule launch</span>
             </label>
             {scheduledAt && (
               <button
                 type="button"
                 onClick={() => onChangeScheduledAt('')}
-                className="text-[10px] text-amber-400 hover:underline cursor-pointer"
+                className="text-xs wa-link cursor-pointer"
               >
-                Send Now
+                Send now
               </button>
             )}
           </div>
@@ -231,13 +231,13 @@ export function DelaySettingsSection({
             type="datetime-local"
             value={scheduledAt}
             onChange={(e) => onChangeScheduledAt(e.target.value)}
-            className="w-full bg-[#111b21] border border-white/10 text-white text-xs rounded-lg px-3 py-2 font-mono focus:outline-none focus:border-[#00a884]"
+            className="w-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] text-[var(--wa-ink)] text-xs rounded-xl px-3 py-2 focus:outline-none focus:border-[#008069]"
           />
 
-          <p className="text-[10px] text-white/45 font-mono">
+          <p className="text-[11px] text-[var(--wa-ink-muted)]">
             {scheduledAt
               ? `Scheduled for ${new Date(scheduledAt).toLocaleString()}`
-              : 'Leave blank to launch immediately on Start.'}
+              : 'Leave empty to start immediately.'}
           </p>
         </div>
       </div>
@@ -246,19 +246,18 @@ export function DelaySettingsSection({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* Left: Randomized Min/Max Jitter & Batch Cool-down */}
         <div className="space-y-4">
-          {/* Quick Preset Delay Ranges */}
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-                <Zap className="w-4 h-4 text-[#25D366]" />
-                <span>Randomized Jitter Presets:</span>
+              <span className="text-xs font-semibold text-[var(--wa-ink)] flex items-center gap-1.5">
+                <Zap className="w-4 h-4 text-[#008069]" />
+                <span>Randomized jitter presets</span>
               </span>
-              <span className="text-[11px] font-mono text-[#25D366] font-bold">
+              <span className="text-xs font-medium text-[var(--wa-ink)]">
                 {minSec}s – {maxSec}s
               </span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               {PRESET_RANGES.map((preset) => {
                 const isSelected = minSec === preset.min && maxSec === preset.max;
                 return (
@@ -271,19 +270,16 @@ export function DelaySettingsSection({
                         maxDelaySeconds: preset.max,
                       })
                     }
-                    className={`p-2.5 rounded-xl text-xs font-mono transition-all border flex flex-col items-center justify-center gap-1 cursor-pointer ${
+                    className={`p-3 rounded-2xl text-xs transition-colors border flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
                       isSelected
-                        ? 'bg-brand-gradient text-white border-[#25D366] shadow-lg shadow-[#00a884]/20 font-bold scale-[1.02]'
-                        : 'bg-[#0b141a] hover:bg-[#111b21] text-slate-200 border-white/10 hover:border-white/20'
+                        ? 'bg-[#25D366] text-[#111B21] border-[#111B21] font-semibold'
+                        : 'bg-[var(--wa-panel)] hover:bg-[var(--wa-panel-alt)] text-[var(--wa-ink)] border-[var(--wa-border-strong)] hover:border-[var(--wa-border-ink)]'
                     }`}
                   >
-                    <div className="flex items-center gap-1">
-                      <span>{preset.icon}</span>
-                      <span className="font-bold">{preset.label}</span>
-                    </div>
+                    <span className="font-semibold">{preset.label}</span>
                     <span
-                      className={`text-[9px] uppercase tracking-wider ${
-                        isSelected ? 'text-white/80' : 'text-white/40'
+                      className={`text-[10px] ${
+                        isSelected ? 'text-[#111B21]/80' : 'text-[var(--wa-ink-muted)]'
                       }`}
                     >
                       {preset.category}
@@ -295,11 +291,11 @@ export function DelaySettingsSection({
           </div>
 
           {/* Min / Max Custom Delay Inputs */}
-          <div className="pt-2 border-t border-white/5 grid grid-cols-2 gap-3">
+          <div className="pt-2 border-t border-[var(--wa-border)] grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-200 flex items-center justify-between">
-                <span>Min Delay (sec)</span>
-                <span className="text-[10px] text-white/40">≥ 5s</span>
+              <label className="text-xs font-medium text-[var(--wa-ink)] flex items-center justify-between">
+                <span>Min delay (sec)</span>
+                <span className="text-[11px] text-[var(--wa-ink-muted)]">≥ 5s</span>
               </label>
               <input
                 type="number"
@@ -309,14 +305,14 @@ export function DelaySettingsSection({
                 onChange={(e) =>
                   updateDelayFields({ minDelaySeconds: parseInt(e.target.value, 10) || 5 })
                 }
-                className="w-full bg-[#0b141a] border border-white/10 rounded-xl p-2.5 text-sm font-bold font-mono text-white text-center focus:outline-none focus:border-[#00a884] shadow-inner"
+                className="w-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] rounded-xl p-2.5 text-sm font-semibold text-[var(--wa-ink)] text-center focus:outline-none focus:border-[#008069]"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-200 flex items-center justify-between">
-                <span>Max Delay (sec)</span>
-                <span className="text-[10px] text-white/40">≥ Min</span>
+              <label className="text-xs font-medium text-[var(--wa-ink)] flex items-center justify-between">
+                <span>Max delay (sec)</span>
+                <span className="text-[11px] text-[var(--wa-ink-muted)]">≥ Min</span>
               </label>
               <input
                 type="number"
@@ -326,18 +322,18 @@ export function DelaySettingsSection({
                 onChange={(e) =>
                   updateDelayFields({ maxDelaySeconds: parseInt(e.target.value, 10) || minSec })
                 }
-                className="w-full bg-[#0b141a] border border-white/10 rounded-xl p-2.5 text-sm font-bold font-mono text-white text-center focus:outline-none focus:border-[#00a884] shadow-inner"
+                className="w-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] rounded-xl p-2.5 text-sm font-semibold text-[var(--wa-ink)] text-center focus:outline-none focus:border-[#008069]"
               />
             </div>
           </div>
 
           {/* Batch Cool-down */}
-          <div className="pt-2 border-t border-white/5 space-y-2">
-            <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-              <Coffee className="w-4 h-4 text-[#06b6d4]" />
-              <span>Batch Cool-down Pause (Anti-Ban Rest):</span>
+          <div className="pt-2 border-t border-[var(--wa-border)] space-y-2">
+            <label className="text-xs font-semibold text-[var(--wa-ink)] flex items-center gap-1.5">
+              <Coffee className="w-4 h-4 text-[#008069]" />
+              <span>Batch cool-down rest</span>
             </label>
-            <div className="flex items-center gap-2 flex-wrap text-xs text-slate-300 bg-[#0b141a] p-3 rounded-xl border border-white/10">
+            <div className="flex items-center gap-2 flex-wrap text-xs text-[var(--wa-ink)] wa-card-soft p-3">
               <span>Pause</span>
               <input
                 type="number"
@@ -349,7 +345,7 @@ export function DelaySettingsSection({
                     batchPauseMinutes: Math.max(0, parseInt(e.target.value, 10) || 0),
                   })
                 }
-                className="w-16 bg-[#111b21] border border-white/15 rounded-lg px-2 py-1 text-center font-mono font-bold text-white focus:outline-none focus:border-[#06b6d4]"
+                className="w-16 bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] rounded-lg px-2 py-1 text-center font-semibold text-[var(--wa-ink)] focus:outline-none focus:border-[#008069]"
               />
               <span>min every</span>
               <input
@@ -362,96 +358,94 @@ export function DelaySettingsSection({
                     batchPauseEvery: Math.max(0, parseInt(e.target.value, 10) || 0),
                   })
                 }
-                className="w-16 bg-[#111b21] border border-white/15 rounded-lg px-2 py-1 text-center font-mono font-bold text-white focus:outline-none focus:border-[#06b6d4]"
+                className="w-16 bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] rounded-lg px-2 py-1 text-center font-semibold text-[var(--wa-ink)] focus:outline-none focus:border-[#008069]"
               />
               <span>messages</span>
-              <span className="text-[10px] text-white/40 ml-auto font-mono">
-                {batchPauseEvery === 0 || batchPauseMinutes === 0 ? '(Disabled)' : '(Active)'}
+              <span className="text-[11px] text-[var(--wa-ink-muted)] ml-auto">
+                {batchPauseEvery === 0 || batchPauseMinutes === 0 ? '(Off)' : '(Active)'}
               </span>
             </div>
           </div>
 
-          {/* Warning notice if user typed < 5 sec */}
           {warningMessage && (
-            <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+            <div className="p-3 rounded-xl wa-alert-warn text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{warningMessage}</span>
             </div>
           )}
         </div>
 
         {/* Right: Automation Queue Summary & Duration Calculation */}
-        <div className="space-y-3 bg-[#0b141a] p-4 rounded-xl border border-white/10 flex flex-col justify-between">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between border-b border-white/10 pb-2">
-              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-                <Layers className="w-4 h-4 text-[#06b6d4]" />
-                <span>Execution & Anti-Ban Summary</span>
+        <div className="space-y-4 wa-card-soft p-5 flex flex-col justify-between">
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between border-b border-[var(--wa-border)] pb-2.5">
+              <span className="text-xs font-semibold text-[var(--wa-ink)] flex items-center gap-1.5">
+                <Layers className="w-4 h-4 text-[#008069]" />
+                <span>Execution summary</span>
               </span>
-              <span className="text-[11px] text-white/50 font-mono">
-                {totalRecipients} Recipient(s)
+              <span className="text-xs text-[var(--wa-ink-muted)]">
+                {totalRecipients} recipient(s)
               </span>
             </div>
 
-            <div className="space-y-1.5 text-xs text-slate-300">
-              <div className="flex items-center justify-between py-1 border-b border-white/5">
-                <span className="text-white/50">Total Variations:</span>
-                <span className="font-mono text-[#06b6d4] font-bold">{variations.length}</span>
+            <div className="space-y-1.5 text-xs">
+              <div className="flex items-center justify-between py-1.5 border-b border-[var(--wa-border)]">
+                <span className="text-[var(--wa-ink-muted)]">Variations</span>
+                <span className="font-semibold text-[var(--wa-ink)]">{variations.length}</span>
               </div>
 
-              <div className="flex items-center justify-between py-1 border-b border-white/5">
-                <span className="text-white/50">Sending Session:</span>
-                <span className="font-mono text-white font-semibold">
-                  {selectedSessionObj?.name || selectedSessionId || 'Auto-Pick Active'}
+              <div className="flex items-center justify-between py-1.5 border-b border-[var(--wa-border)]">
+                <span className="text-[var(--wa-ink-muted)]">Sending session</span>
+                <span className="font-semibold text-[var(--wa-ink)]">
+                  {selectedSessionObj?.name || selectedSessionId || 'Auto-pick'}
                 </span>
               </div>
 
-              <div className="flex items-center justify-between py-1 border-b border-white/5">
-                <span className="text-white/50">Default Country Code:</span>
-                <span className="font-mono text-cyan-300 font-bold">
+              <div className="flex items-center justify-between py-1.5 border-b border-[var(--wa-border)]">
+                <span className="text-[var(--wa-ink-muted)]">Country code</span>
+                <span className="font-semibold text-[var(--wa-ink)]">
                   {formatCountryCodeLabel(defaultCountryCode || AUTO_COUNTRY_CODE)}
                 </span>
               </div>
 
-              <div className="flex items-center justify-between py-1 border-b border-white/5">
-                <span className="text-white/50">Randomized Delay Range:</span>
-                <span className="font-mono text-[#25D366] font-bold">
+              <div className="flex items-center justify-between py-1.5 border-b border-[var(--wa-border)]">
+                <span className="text-[var(--wa-ink-muted)]">Delay window</span>
+                <span className="font-semibold text-[#008069] dark:text-[#25D366]">
                   {minSec}s – {maxSec}s
                 </span>
               </div>
 
-              <div className="flex items-center justify-between py-1 border-b border-white/5">
-                <span className="text-white/50">Batch Cool-down:</span>
-                <span className="font-mono text-slate-200">
+              <div className="flex items-center justify-between py-1.5 border-b border-[var(--wa-border)]">
+                <span className="text-[var(--wa-ink-muted)]">Batch cool-down</span>
+                <span className="font-semibold text-[var(--wa-ink)]">
                   {batchPauseEvery > 0 && batchPauseMinutes > 0
-                    ? `Pause ${batchPauseMinutes}m every ${batchPauseEvery} msgs`
+                    ? `Pause ${batchPauseMinutes}m / ${batchPauseEvery} msgs`
                     : 'Disabled'}
                 </span>
               </div>
 
-              <div className="flex items-center justify-between py-1 border-b border-white/5">
-                <span className="text-white/50">Launch Timing:</span>
-                <span className="font-mono text-amber-300">
+              <div className="flex items-center justify-between py-1.5 border-b border-[var(--wa-border)]">
+                <span className="text-[var(--wa-ink-muted)]">Launch time</span>
+                <span className="font-semibold text-[var(--wa-ink)]">
                   {scheduledAt ? new Date(scheduledAt).toLocaleString() : 'Immediate'}
                 </span>
               </div>
 
-              <div className="flex items-center justify-between py-1">
-                <span className="text-white/50">Estimated Total Duration:</span>
-                <span className="font-mono text-[#10b981] font-bold">
+              <div className="flex items-center justify-between pt-1.5">
+                <span className="text-[var(--wa-ink-muted)]">Estimated duration</span>
+                <span className="font-semibold text-[#008069] dark:text-[#25D366]">
                   ~{estimatedDisplay}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Guarantee Badge */}
-          <div className="p-3 rounded-xl bg-[#10b981]/15 border border-[#10b981]/30 text-[#10b981] text-xs flex items-center gap-2.5">
-            <Lock className="w-4 h-4 text-[#10b981] shrink-0" />
+          <div className="p-3.5 rounded-xl wa-alert-mint text-xs flex items-start gap-2.5">
+            <Lock className="w-4 h-4 shrink-0 mt-0.5 text-[#008069] dark:text-[#25D366]" />
             <div>
-              <span className="font-bold block text-white">Human-Like Randomized Jitter:</span>
-              <span className="text-[11px] text-[#10b981]/90">
-                Each message waits a random {minSec}s–{maxSec}s interval (minimum 5s enforced) and respects DNC opt-outs &amp; daily limits.
+              <span className="font-semibold block">Human-like randomized jitter</span>
+              <span className="text-[11px] opacity-85">
+                Waits randomly between {minSec}s and {maxSec}s per message and skips Do-Not-Contact numbers.
               </span>
             </div>
           </div>

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { WhatsAppService } from "@/services/whatsapp-service";
 import { requireValidLicense } from "@/lib/license/guard";
+import { enforceSessionLimit } from "@/lib/license/entitlements";
 
 export async function GET() {
   try {
@@ -24,6 +25,15 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json().catch(() => ({}));
     const sessionId = body.sessionId || "sales-agent-1";
+    const existingSessions = await WhatsAppService.getSessions().catch(() => []);
+    const activeStatuses = new Set(["working", "ready", "connected", "authenticated", "starting", "scan_qr_code"]);
+    const otherActive = (Array.isArray(existingSessions) ? existingSessions : []).filter(
+      (s: any) => String(s?.sessionId || s?.id) !== String(sessionId) && activeStatuses.has(String(s?.status || "").toLowerCase())
+    ).length;
+    const gate = enforceSessionLimit(otherActive);
+    if (!gate.allowed) {
+      return NextResponse.json({ success: false, code: gate.code, error: gate.error }, { status: 403 });
+    }
     const session = await WhatsAppService.startSession(sessionId);
     return NextResponse.json({ success: true, session });
   } catch (error: any) {

@@ -105,6 +105,11 @@ export function OpenWaSessionsView() {
             detectedAt: new Date().toLocaleTimeString(),
           });
           notifyDisconnectDesktop(s);
+          void fetch('/api/telemetry', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ event: 'session_disconnect' }),
+          }).catch(() => {});
         } else if (isWorkingStatus(s.status)) {
           recoveredIds.add(s.id);
         }
@@ -245,6 +250,11 @@ export function OpenWaSessionsView() {
         throw new Error(data.error || 'Failed to add number to DNC blacklist');
       }
       setNewDncPhone('');
+      void fetch('/api/telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event: 'dnc_manual_add' }),
+      }).catch(() => {});
       await loadDncList();
     } catch (err: any) {
       setDncError(err?.message || 'Failed to add DNC entry');
@@ -316,43 +326,45 @@ export function OpenWaSessionsView() {
   // Accurate gateway status badge
   const gatewayBadge = globalError
     ? {
-        label: 'Gateway Error / Offline',
-        className: 'bg-rose-500/15 text-rose-300 border-rose-500/35',
+        label: 'Gateway Offline',
+        className: 'wa-alert-error',
       }
     : !isLivePolling
     ? {
         label: 'Polling Paused',
-        className: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
+        className: 'wa-alert-warn',
       }
     : gatewayReachable === null
     ? {
         label: 'Connecting...',
-        className: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35',
+        className: 'bg-[var(--wa-panel-alt)] text-[var(--wa-ink)] border-[var(--wa-border-strong)]',
       }
     : {
-        label: 'Gateway Connected (Live 3s)',
-        className: 'bg-[#10b981]/15 text-[#10b981] border-[#10b981]/30',
+        label: 'Gateway Connected (Live)',
+        className: 'wa-alert-mint',
       };
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-12">
-      {/* Seamless UX Top Header Bar */}
-      <div className="glass-panel rounded-2xl p-5 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-xl bg-brand-gradient flex items-center justify-center text-white font-bold shadow-brand-glow">
-            <Smartphone className="w-6 h-6" />
+    <div className="space-y-5 max-w-6xl mx-auto pb-12">
+      {/* Top Header Card */}
+      <div className="wa-card p-6 md:p-7 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <div className="w-11 h-11 rounded-full bg-[#25D366] border border-[#111B21] flex items-center justify-center text-[#111B21] shrink-0">
+            <Smartphone className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-lg font-bold text-white flex items-center gap-2 flex-wrap">
-              <span>WhatsApp Sessions Manager</span>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h2 className="text-[22px] font-normal tracking-tight text-[var(--wa-ink)]">
+                Linked devices &amp; sessions
+              </h2>
               <span
-                className={`px-2.5 py-0.5 rounded-full text-xs border font-mono font-semibold ${gatewayBadge.className}`}
+                className={`px-3 py-0.5 rounded-full text-xs border font-medium ${gatewayBadge.className}`}
               >
                 {gatewayBadge.label}
               </span>
-            </h2>
-            <p className="text-xs text-white/50">
-              Manage WhatsApp sessions, scan QR codes, monitor connection drops, and manage opt-out DNC list
+            </div>
+            <p className="text-xs text-[var(--wa-ink-muted)] mt-0.5">
+              Connect WhatsApp numbers via QR code or pairing code and manage Do-Not-Contact numbers.
             </p>
           </div>
         </div>
@@ -361,38 +373,38 @@ export function OpenWaSessionsView() {
         <div className="flex items-center gap-2.5 flex-wrap">
           <button
             onClick={() => setShowCreateModal(true)}
-            className="px-4 py-2.5 text-xs font-bold rounded-xl bg-brand-gradient hover:opacity-90 text-white shadow-brand-glow transition-all flex items-center gap-2 cursor-pointer"
+            className="px-5 py-2.5 text-xs wa-pill-primary flex items-center gap-2 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>Create New Session</span>
+            <span>New session</span>
           </button>
 
           <button
             onClick={() => setShowDncDrawer(true)}
-            className="px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/35 transition-colors flex items-center gap-1.5 cursor-pointer"
+            className="px-4 py-2.5 text-xs wa-pill-secondary flex items-center gap-1.5 cursor-pointer"
             title="View & Manage Do-Not-Contact / Opt-Out Blacklist"
           >
-            <Ban className="w-3.5 h-3.5" />
+            <Ban className="w-3.5 h-3.5 text-[#991B1B] dark:text-[#FECDD3]" />
             <span>DNC Blacklist</span>
           </button>
 
           <button
             onClick={() => setIsLivePolling(!isLivePolling)}
-            className={`px-3 py-2.5 text-xs font-mono rounded-xl border transition-all flex items-center gap-1.5 cursor-pointer ${
+            className={`px-4 py-2.5 text-xs rounded-full border transition-all flex items-center gap-1.5 cursor-pointer font-medium ${
               isLivePolling
-                ? 'bg-[#10b981]/15 text-[#10b981] border-[#10b981]/30 font-semibold'
-                : 'bg-[#0b141a] text-white/50 border-white/10'
+                ? 'bg-[#E7FCE3] text-[#111B21] border-[#111B21] dark:bg-[#005C4B] dark:text-[#E9EDEF] dark:border-[#00A884]'
+                : 'bg-[var(--wa-panel)] text-[var(--wa-ink-muted)] border-[var(--wa-border-ink)]'
             }`}
             title="Toggle automatic status polling every 3 seconds"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLivePolling ? 'animate-spin text-[#10b981]' : ''}`} />
-            <span>Polling: {isLivePolling ? 'ON (3s)' : 'PAUSED'}</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${isLivePolling ? 'animate-spin text-[#008069] dark:text-[#25D366]' : ''}`} />
+            <span>{isLivePolling ? 'Live sync ON' : 'Sync paused'}</span>
           </button>
 
           <button
             onClick={() => fetchSessionsList(true)}
             disabled={loading}
-            className="px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-[#0b141a] hover:bg-white/10 text-white/70 hover:text-white border border-white/10 transition-colors flex items-center gap-1.5 cursor-pointer"
+            className="px-4 py-2.5 text-xs wa-pill-secondary flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -400,17 +412,17 @@ export function OpenWaSessionsView() {
         </div>
       </div>
 
-      {/* Disconnect Alert Banner (when a previously WORKING session drops) */}
+      {/* Disconnect Alert Banner */}
       {disconnectAlerts.length > 0 && (
-        <div className="p-4 rounded-xl bg-amber-500/15 border border-amber-500/45 text-amber-100 space-y-2 shadow-lg">
+        <div className="p-4 rounded-[20px] wa-alert-warn space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 font-bold text-xs text-amber-200">
-              <WifiOff className="w-4 h-4 text-amber-400 shrink-0 animate-pulse" />
+            <div className="flex items-center gap-2 font-semibold text-xs">
+              <WifiOff className="w-4 h-4 shrink-0" />
               <span>Session Disconnect Alert ({disconnectAlerts.length})</span>
             </div>
             <button
               onClick={() => setDisconnectAlerts([])}
-              className="text-xs text-amber-300/80 hover:text-white flex items-center gap-1 cursor-pointer"
+              className="text-xs font-medium underline flex items-center gap-1 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
               <span>Dismiss</span>
@@ -418,10 +430,9 @@ export function OpenWaSessionsView() {
           </div>
           <div className="space-y-1 pl-6">
             {disconnectAlerts.map((alert) => (
-              <p key={alert.id} className="text-xs text-amber-100/90 font-mono">
+              <p key={alert.id} className="text-xs font-mono">
                 • Session <strong>{alert.name}</strong> ({alert.phone || alert.id}) dropped to{' '}
-                <span className="text-rose-300 font-bold uppercase">{alert.status}</span> at{' '}
-                {alert.detectedAt}. Campaigns using this session will pause/fail until reconnected.
+                <strong className="uppercase">{alert.status}</strong> at {alert.detectedAt}. Campaigns using this session pause until reconnected.
               </p>
             ))}
           </div>
@@ -430,89 +441,96 @@ export function OpenWaSessionsView() {
 
       {/* Global Error Banner */}
       {globalError && (
-        <div className="p-4 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-200 space-y-1 shadow-lg">
-          <div className="flex items-center gap-2 font-bold text-xs text-rose-100">
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-            <span>WhatsApp Gateway Error:</span>
+        <div className="p-4 rounded-[20px] wa-alert-error space-y-1">
+          <div className="flex items-center gap-2 font-semibold text-xs">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>WhatsApp Gateway Notice</span>
           </div>
-          <p className="text-xs text-rose-200/90 pl-6 leading-relaxed font-mono">
+          <p className="text-xs pl-6 leading-relaxed">
             {globalError}
           </p>
         </div>
       )}
 
       {/* Safety Notice Box */}
-      <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs space-y-1.5 shadow-md">
-        <div className="flex items-center gap-2 font-bold text-amber-100">
-          <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
-          <span>Important WhatsApp Safety Notice:</span>
+      <div className="p-4 rounded-[20px] wa-alert-warn text-xs space-y-1">
+        <div className="flex items-center gap-2 font-semibold">
+          <ShieldAlert className="w-4 h-4 shrink-0" />
+          <span>WhatsApp Safety Notice</span>
         </div>
-        <p className="text-xs text-amber-200/90 leading-relaxed pl-6">
-          This system operates WhatsApp companion sessions using an unofficial Web protocol. We strongly advise linking a{' '}
-          <strong className="text-white underline font-semibold">dedicated or burner phone number</strong> rather than your primary personal account to protect your main account from automated ban algorithms.
+        <p className="text-xs leading-relaxed pl-6">
+          Use a <strong className="underline">dedicated business number</strong> rather than your personal account when running automated campaigns.
         </p>
       </div>
 
-      {/* Metrics Summary Banner */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="p-4 rounded-xl glass-panel flex items-center justify-between">
+      {/* Unified 4-Column Summary Card (No floating shadow boxes) */}
+      <div className="wa-card overflow-hidden grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--wa-border)]">
+        <div className="p-5 flex items-center justify-between">
           <div>
-            <span className="text-[10px] text-white/50 font-mono uppercase">Total Sessions</span>
-            <span className="text-lg font-bold font-mono text-white block mt-0.5">{totalSessions}</span>
+            <span className="text-xs text-[var(--wa-ink-muted)] block">Total sessions</span>
+            <span className="text-2xl font-normal text-[var(--wa-ink)] block mt-1">{totalSessions}</span>
           </div>
-          <Layers className="w-5 h-5 text-white/40" />
+          <div className="w-9 h-9 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] flex items-center justify-center text-[var(--wa-ink-muted)]">
+            <Layers className="w-4 h-4" />
+          </div>
         </div>
 
-        <div className="p-4 rounded-xl glass-panel flex items-center justify-between">
+        <div className="p-5 flex items-center justify-between">
           <div>
-            <span className="text-[10px] text-white/50 font-mono uppercase">Ready / Connected</span>
-            <span className="text-lg font-bold font-mono text-[#10b981] block mt-0.5">{readyCount}</span>
+            <span className="text-xs text-[var(--wa-ink-muted)] block">Connected</span>
+            <span className="text-2xl font-normal text-[#008069] dark:text-[#25D366] block mt-1">{readyCount}</span>
           </div>
-          <CheckCircle2 className="w-5 h-5 text-[#10b981]" />
+          <div className="w-9 h-9 rounded-full bg-[#E7FCE3] dark:bg-[#005C4B] border border-[var(--wa-border-ink)] flex items-center justify-center text-[#008069] dark:text-[#25D366]">
+            <CheckCircle2 className="w-4 h-4" />
+          </div>
         </div>
 
-        <div className="p-4 rounded-xl glass-panel flex items-center justify-between">
+        <div className="p-5 flex items-center justify-between">
           <div>
-            <span className="text-[10px] text-white/50 font-mono uppercase">QR Ready</span>
-            <span className="text-lg font-bold font-mono text-amber-400 block mt-0.5">{qrReadyCount}</span>
+            <span className="text-xs text-[var(--wa-ink-muted)] block">QR ready</span>
+            <span className="text-2xl font-normal text-[var(--wa-ink)] block mt-1">{qrReadyCount}</span>
           </div>
-          <QrCode className="w-5 h-5 text-amber-400" />
+          <div className="w-9 h-9 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] flex items-center justify-center text-[var(--wa-ink)]">
+            <QrCode className="w-4 h-4" />
+          </div>
         </div>
 
-        <div className="p-4 rounded-xl glass-panel flex items-center justify-between">
+        <div className="p-5 flex items-center justify-between">
           <div>
-            <span className="text-[10px] text-white/50 font-mono uppercase">Action / Issues</span>
-            <span className="text-lg font-bold font-mono text-rose-400 block mt-0.5">{issueCount}</span>
+            <span className="text-xs text-[var(--wa-ink-muted)] block">Action needed</span>
+            <span className="text-2xl font-normal text-[#991B1B] dark:text-[#FECDD3] block mt-1">{issueCount}</span>
           </div>
-          <AlertCircle className="w-5 h-5 text-rose-400" />
+          <div className="w-9 h-9 rounded-full bg-[#FEF2F2] dark:bg-[#3B1219] border border-[#DC2626] flex items-center justify-center text-[#991B1B] dark:text-[#FECDD3]">
+            <AlertCircle className="w-4 h-4" />
+          </div>
         </div>
       </div>
 
       {/* Search & Filter Bar */}
       {sessions.length > 0 && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#111b21] p-3.5 rounded-xl border border-white/10">
+        <div className="wa-card p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-white/40 absolute left-3 top-2.5" />
+            <Search className="w-4 h-4 text-[var(--wa-ink-muted)] absolute left-3.5 top-2.5" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search sessions by name, UUID, or phone number..."
-              className="w-full bg-[#0b141a] border border-white/10 rounded-lg pl-9 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#00a884]"
+              placeholder="Search sessions by name or phone number..."
+              className="w-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] rounded-full pl-10 pr-4 py-1.5 text-xs text-[var(--wa-ink)] focus:outline-none focus:border-[#008069]"
             />
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-xs text-white/50 font-mono">Filter Status:</span>
+            <span className="text-xs text-[var(--wa-ink-muted)]">Status:</span>
             <select
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
-              className="bg-[#0b141a] border border-white/10 text-white text-xs rounded-lg px-3 py-1.5 font-mono focus:outline-none focus:border-[#00a884]"
+              className="bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] text-[var(--wa-ink)] text-xs rounded-full px-3.5 py-1.5 focus:outline-none focus:border-[#008069]"
             >
-              <option value="all">All Statuses ({totalSessions})</option>
-              <option value="ready">Ready ({readyCount})</option>
+              <option value="all">All ({totalSessions})</option>
+              <option value="ready">Connected ({readyCount})</option>
               <option value="qr_ready">QR Ready ({qrReadyCount})</option>
-              <option value="issues">Issues / Stopped ({issueCount})</option>
+              <option value="issues">Disconnected ({issueCount})</option>
             </select>
           </div>
         </div>
@@ -520,30 +538,30 @@ export function OpenWaSessionsView() {
 
       {/* Sessions Grid */}
       {loading && sessions.length === 0 ? (
-        <div className="p-12 text-center glass-panel rounded-2xl space-y-3">
-          <RefreshCw className="w-8 h-8 animate-spin text-[#25D366] mx-auto" />
-          <p className="text-xs text-slate-300 font-mono">Connecting & loading WhatsApp sessions...</p>
+        <div className="p-12 text-center wa-card space-y-3">
+          <RefreshCw className="w-8 h-8 animate-spin text-[#008069] mx-auto" />
+          <p className="text-xs text-[var(--wa-ink-muted)]">Loading WhatsApp sessions...</p>
         </div>
       ) : filteredSessions.length === 0 ? (
-        <div className="p-12 text-center glass-panel rounded-2xl space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-[#00a884]/15 border border-[#00a884]/30 flex items-center justify-center text-[#25D366] mx-auto">
-            <Layers className="w-7 h-7" />
+        <div className="p-12 text-center wa-card space-y-4">
+          <div className="w-14 h-14 rounded-full bg-[#E7FCE3] dark:bg-[#005C4B] border border-[var(--wa-border-ink)] flex items-center justify-center text-[#008069] dark:text-[#25D366] mx-auto">
+            <Layers className="w-6 h-6" />
           </div>
           <div className="max-w-md mx-auto space-y-1">
-            <h3 className="text-base font-bold text-white">No WhatsApp Sessions Found</h3>
-            <p className="text-xs text-white/50 leading-relaxed">
+            <h3 className="text-[20px] font-normal text-[var(--wa-ink)]">No WhatsApp sessions yet</h3>
+            <p className="text-xs text-[var(--wa-ink-muted)] leading-relaxed">
               {searchQuery || filterStatus !== 'all'
                 ? 'No sessions match your search filters.'
-                : 'No active WhatsApp sessions exist yet.'}
+                : 'Create your first WhatsApp session and scan the QR code to get started.'}
             </p>
           </div>
 
           <button
             onClick={() => setShowCreateModal(true)}
-            className="px-5 py-2.5 text-xs font-bold rounded-xl bg-brand-gradient hover:opacity-90 text-white shadow-brand-glow transition-all inline-flex items-center gap-2"
+            className="px-6 py-2.5 text-sm wa-pill-primary inline-flex items-center gap-2 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>Create Your First Session</span>
+            <span>Create your first session</span>
           </button>
         </div>
       ) : (
@@ -573,32 +591,32 @@ export function OpenWaSessionsView() {
 
       {/* DNC / Opt-Out Blacklist Drawer */}
       {showDncDrawer && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex justify-end">
-          <div className="w-full max-w-md bg-[#111b21] border-l border-white/15 h-full flex flex-col shadow-2xl">
-            <div className="p-5 border-b border-white/10 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-black/50 flex justify-end">
+          <div className="w-full max-w-md bg-[var(--wa-panel)] border-l border-[var(--wa-border-ink)] h-full flex flex-col">
+            <div className="p-5 border-b border-[var(--wa-border)] flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center text-rose-400">
+                <div className="w-9 h-9 rounded-full wa-alert-error flex items-center justify-center">
                   <Ban className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white">DNC / Opt-Out Blacklist</h3>
-                  <p className="text-[11px] text-white/50">
-                    Contacts blocked from bulk campaigns & AI auto-replies
+                  <h3 className="text-sm font-semibold text-[var(--wa-ink)]">DNC / Opt-Out Blacklist</h3>
+                  <p className="text-[11px] text-[var(--wa-ink-muted)]">
+                    Contacts blocked from campaigns &amp; AI auto-replies
                   </p>
                 </div>
               </div>
               <button
                 onClick={() => setShowDncDrawer(false)}
-                className="p-1.5 rounded-lg bg-[#0b141a] hover:bg-white/10 text-white/60 hover:text-white cursor-pointer"
+                className="p-2 rounded-full bg-[var(--wa-panel-alt)] hover:bg-[var(--wa-active)] text-[var(--wa-ink-muted)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-4 border-b border-white/10 space-y-3 bg-[#0b141a]/60">
+            <div className="p-4 border-b border-[var(--wa-border)] space-y-3 bg-[var(--wa-panel-alt)]">
               <form onSubmit={handleAddDnc} className="space-y-2">
-                <label className="text-[11px] font-semibold text-slate-200 block">
-                  Add Number to Do-Not-Contact List:
+                <label className="text-xs font-semibold text-[var(--wa-ink)] block">
+                  Add number to Do-Not-Contact list:
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -606,12 +624,12 @@ export function OpenWaSessionsView() {
                     value={newDncPhone}
                     onChange={(e) => setNewDncPhone(e.target.value)}
                     placeholder="e.g. +14155550199"
-                    className="flex-1 bg-[#0b141a] border border-white/10 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#00a884]"
+                    className="flex-1 bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] rounded-xl px-3 py-2 text-xs text-[var(--wa-ink)] font-mono focus:outline-none focus:border-[#008069]"
                   />
                   <select
                     value={newDncReason}
                     onChange={(e) => setNewDncReason(e.target.value)}
-                    className="bg-[#0b141a] border border-white/10 rounded-lg px-2 py-2 text-xs text-white focus:outline-none"
+                    className="bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] rounded-xl px-2.5 py-2 text-xs text-[var(--wa-ink)] focus:outline-none"
                   >
                     <option value="manual">Manual</option>
                     <option value="opt_out">Opt-Out</option>
@@ -620,7 +638,7 @@ export function OpenWaSessionsView() {
                   <button
                     type="submit"
                     disabled={dncActionLoading || !newDncPhone.trim()}
-                    className="px-3 py-2 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
+                    className="px-4 py-2 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold disabled:opacity-40 cursor-pointer"
                   >
                     Block
                   </button>
@@ -628,18 +646,18 @@ export function OpenWaSessionsView() {
               </form>
 
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-white/40 absolute left-3 top-2.5" />
+                <Search className="w-3.5 h-3.5 text-[var(--wa-ink-muted)] absolute left-3.5 top-2.5" />
                 <input
                   type="text"
                   value={dncSearch}
                   onChange={(e) => setDncSearch(e.target.value)}
                   placeholder="Filter blacklisted numbers..."
-                  className="w-full bg-[#0b141a] border border-white/10 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#06b6d4]"
+                  className="w-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] rounded-full pl-9 pr-3 py-1.5 text-xs text-[var(--wa-ink)] focus:outline-none focus:border-[#008069]"
                 />
               </div>
 
               {dncError && (
-                <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs">
+                <div className="p-2.5 rounded-xl wa-alert-error text-xs">
                   {dncError}
                 </div>
               )}

@@ -12,7 +12,28 @@ import {
   Server,
   ChevronDown,
   Lock,
+  MessageCircle,
+  ExternalLink,
+  Sun,
+  Moon,
 } from 'lucide-react';
+import { TermsModal } from './TermsModal';
+
+export interface ClientLicenseUsage {
+  dailySent: number;
+  maxMessagesPerDay: number;
+  remaining: number;
+  maxSessions: number;
+  allowAiAutoReply: boolean;
+  allowGroupSuite: boolean;
+}
+
+export interface ClientLicenseEntitlements {
+  maxSessions: number;
+  maxMessagesPerDay: number;
+  allowAiAutoReply: boolean;
+  allowGroupSuite: boolean;
+}
 
 export interface ClientLicenseStatus {
   valid: boolean;
@@ -25,6 +46,12 @@ export interface ClientLicenseStatus {
   daysRemaining?: number;
   licenseKeyMasked?: string;
   serverUrl?: string;
+  entitlements?: ClientLicenseEntitlements;
+  usage?: ClientLicenseUsage;
+  termsAcceptedVersion?: string;
+  requiredTermsVersion?: string;
+  needsTermsAcceptance?: boolean;
+  uiTheme?: 'light' | 'dark';
 }
 
 interface LicenseGateProps {
@@ -38,14 +65,47 @@ export function LicenseGate({ children }: LicenseGateProps) {
   const [licenseKey, setLicenseKey] = useState('');
   const [serverUrl, setServerUrl] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [termsModalOpen, setTermsModalOpen] = useState(false);
+  const [termsTab, setTermsTab] = useState<'terms' | 'privacy'>('terms');
   const [copiedHwid, setCopiedHwid] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [uiTheme, setUiTheme] = useState<'light' | 'dark'>('light');
+
+  const applyThemeFromStatus = useCallback((theme?: 'light' | 'dark') => {
+    try {
+      const savedLocal = localStorage.getItem('wa_ui_theme');
+      const resolved = savedLocal === 'dark' || savedLocal === 'light' ? savedLocal : theme || 'light';
+      setUiTheme(resolved);
+      if (resolved === 'dark') {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      } else {
+        document.documentElement.removeAttribute('data-theme');
+      }
+    } catch { /* ignore */ }
+  }, []);
+
+  const toggleUiTheme = async () => {
+    const next = uiTheme === 'dark' ? 'light' : 'dark';
+    setUiTheme(next);
+    try {
+      localStorage.setItem('wa_ui_theme', next);
+      if (next === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+      else document.documentElement.removeAttribute('data-theme');
+    } catch { /* ignore */ }
+    await fetch('/api/license', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'set-theme', theme: next }),
+    }).catch(() => {});
+  };
 
   const fetchStatus = useCallback(async () => {
     try {
       const res = await fetch('/api/license', { cache: 'no-store' });
       const data = await res.json();
       setStatus(data);
+      applyThemeFromStatus(data.uiTheme);
       if (data.serverUrl && !serverUrl) {
         setServerUrl(data.serverUrl);
       }
@@ -59,7 +119,7 @@ export function LicenseGate({ children }: LicenseGateProps) {
     } finally {
       setLoading(false);
     }
-  }, [serverUrl]);
+  }, [applyThemeFromStatus, serverUrl]);
 
   useEffect(() => {
     void fetchStatus();
@@ -74,6 +134,10 @@ export function LicenseGate({ children }: LicenseGateProps) {
   const handleActivate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!licenseKey.trim()) return;
+    if (!termsAccepted) {
+      setErrorMsg('Please accept the Terms of Service and Privacy Policy first.');
+      return;
+    }
     setActivating(true);
     setErrorMsg('');
     try {
@@ -84,6 +148,7 @@ export function LicenseGate({ children }: LicenseGateProps) {
           action: 'activate',
           licenseKey: licenseKey.trim(),
           serverUrl: serverUrl.trim() || undefined,
+          termsAccepted: true,
         }),
       });
       const data = await res.json();
@@ -98,144 +163,380 @@ export function LicenseGate({ children }: LicenseGateProps) {
     }
   };
 
-  const copyHwid = async () => {
+  const handleAcceptTermsOnly = async () => {
+    setActivating(true);
+    setErrorMsg('');
+    try {
+      const res = await fetch('/api/license', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'accept-terms', termsAccepted: true }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setErrorMsg(data.error || 'Failed to save Terms acceptance.');
+      } else {
+        await fetchStatus();
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to save Terms acceptance.');
+    } finally {
+      setActivating(false);
+    }
+  };
+
+  const handleCopyHwid = async () => {
     if (!status?.hwid) return;
     await navigator.clipboard?.writeText(status.hwid).catch(() => {});
     setCopiedHwid(true);
-    setTimeout(() => setCopiedHwid(false), 2000);
+    setTimeout(() => setCopiedHwid(false), 1800);
   };
 
   if (loading) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-[#0b141a] text-white gap-3">
-        <Loader2 className="w-8 h-8 animate-spin text-[#00a884]" />
-        <p className="text-xs text-white/60 tracking-wide">Verifying machine license...</p>
+      <div className="min-h-screen bg-[var(--wa-cream)] flex flex-col items-center justify-center gap-3">
+        <div className="w-12 h-12 rounded-full bg-[#25D366] text-[#111B21] flex items-center justify-center">
+          <MessageCircle className="w-6 h-6" />
+        </div>
+        <div className="flex items-center gap-2 text-xs text-[var(--wa-ink-muted)] font-medium">
+          <Loader2 className="w-4 h-4 animate-spin text-[#008069]" />
+          <span>Verifying workspace license...</span>
+        </div>
       </div>
     );
   }
 
-  if (status?.valid) {
+  if (status?.valid && !status.needsTermsAcceptance) {
     return <>{children(status, fetchStatus)}</>;
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#0b141a] text-white p-4">
-      <div className="w-full max-w-md glass-panel rounded-2xl p-6 md:p-8 border border-white/15 shadow-2xl space-y-6">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-brand-gradient flex items-center justify-center shadow-brand-glow ring-1 ring-[#25D366]/40 shrink-0">
-            <Lock className="w-6 h-6 text-white" />
+    <div className="min-h-screen bg-[var(--wa-cream)] text-[var(--wa-ink)] flex flex-col justify-between p-5 md:p-8">
+      {/* Top-Left Brand Header matching WhatsApp Web */}
+      <div className="max-w-5xl w-full mx-auto flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 rounded-full bg-[#25D366] text-[#111B21] flex items-center justify-center">
+            <MessageCircle className="w-4.5 h-4.5 fill-[#111B21]" />
           </div>
-          <div>
-            <h1 className="text-lg font-bold text-white">License Activation Required</h1>
-            <p className="text-xs text-white/60">
-              Hardware-locked monthly subscription • Ed25519 verified
-            </p>
-          </div>
+          <span className="text-[19px] font-bold tracking-tight text-[#25D366]">
+            WhatsApp Agent
+          </span>
         </div>
 
-        {(errorMsg || (status?.code && status.code !== 'UNACTIVATED' && status.error)) && (
-          <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 flex items-start gap-2.5 text-xs text-red-200">
-            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-            <div>
-              <div className="font-semibold text-red-300">{status?.code || 'ERROR'}</div>
-              <div className="mt-0.5 text-red-200/80">{errorMsg || status?.error}</div>
-            </div>
-          </div>
-        )}
-
-        <div className="p-3.5 rounded-xl bg-[#0b141a] border border-white/10 space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] uppercase tracking-wider text-white/50 font-semibold">
-              This PC Hardware ID (HWID)
-            </span>
-            <button
-              type="button"
-              onClick={copyHwid}
-              className="text-[11px] text-[#25D366] hover:text-white flex items-center gap-1 cursor-pointer"
-            >
-              {copiedHwid ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedHwid ? 'Copied' : 'Copy HWID'}</span>
-            </button>
-          </div>
-          <div className="font-mono text-xs text-emerald-300 select-all break-all">
-            {status?.hwid || 'Detecting...'}
-          </div>
-        </div>
-
-        <form onSubmit={handleActivate} className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-white/75 mb-1.5">
-              Monthly License Key
-            </label>
-            <div className="relative">
-              <KeyRound className="w-4 h-4 text-white/40 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={licenseKey}
-                onChange={(e) => setLicenseKey(e.target.value.toUpperCase())}
-                placeholder="WA-XXXX-XXXX-XXXX-XXXX"
-                className="w-full bg-[#0b141a] border border-white/15 rounded-xl pl-9 pr-3 py-2.5 text-sm font-mono text-white placeholder:text-white/30 focus:outline-none focus:border-[#00a884]"
-                autoFocus
-              />
-            </div>
-          </div>
-
-          <div>
-            <button
-              type="button"
-              onClick={() => setShowAdvanced((v) => !v)}
-              className="text-[11px] text-white/50 hover:text-white/80 flex items-center gap-1 cursor-pointer"
-            >
-              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAdvanced ? 'rotate-180' : ''}`} />
-              <span>License Server Settings</span>
-            </button>
-            {showAdvanced && (
-              <div className="mt-2">
-                <div className="relative">
-                  <Server className="w-3.5 h-3.5 text-white/40 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="url"
-                    value={serverUrl}
-                    onChange={(e) => setServerUrl(e.target.value)}
-                    placeholder="https://license.yourdomain.com"
-                    className="w-full bg-[#0b141a] border border-white/15 rounded-xl pl-8 pr-3 py-2 text-xs font-mono text-white/90 focus:outline-none focus:border-[#00a884]"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-
+        <div className="flex items-center gap-2">
           <button
-            type="submit"
-            disabled={activating || !licenseKey.trim()}
-            className="w-full py-2.5 px-4 rounded-xl bg-brand-gradient text-white text-sm font-bold shadow-brand-glow hover:opacity-95 disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
+            type="button"
+            onClick={() => void toggleUiTheme()}
+            className="px-3.5 py-1.5 rounded-full wa-pill-secondary text-xs flex items-center gap-1.5 cursor-pointer"
           >
-            {activating ? (
+            {uiTheme === 'dark' ? (
               <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Activating...</span>
+                <Sun className="w-3.5 h-3.5 text-[#00A884]" />
+                <span>Light</span>
               </>
             ) : (
               <>
-                <ShieldCheck className="w-4 h-4" />
-                <span>Activate License</span>
+                <Moon className="w-3.5 h-3.5" />
+                <span>Dark</span>
               </>
             )}
           </button>
-        </form>
 
-        <div className="flex items-center justify-between pt-2 border-t border-white/10 text-[11px] text-white/45">
-          <span>24h signed offline lease • Auto-renews online</span>
           <button
             type="button"
             onClick={() => void fetchStatus()}
-            className="flex items-center gap-1 hover:text-white cursor-pointer"
+            className="px-3 py-1.5 rounded-full text-xs font-medium text-[var(--wa-ink-muted)] hover:bg-[var(--wa-panel)] border border-transparent hover:border-[var(--wa-border-strong)] flex items-center gap-1.5 cursor-pointer"
           >
-            <RefreshCw className="w-3 h-3" />
-            <span>Re-check</span>
+            <RefreshCw className="w-3.5 h-3.5" />
+            Check Status
           </button>
         </div>
       </div>
+
+      {/* Main Centered Cards matching WhatsApp Web Login Screenshot */}
+      <div className="max-w-[780px] w-full mx-auto my-8 space-y-4">
+        {/* Top Slim Callout Card */}
+        <div className="bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] rounded-[24px] px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5">
+            <div className="w-10 h-10 rounded-xl bg-[#D9FDD3] border border-[#111B21]/15 text-[#111B21] flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5 text-[#008069]" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-[var(--wa-ink)]">
+                {status?.valid ? 'Updated Terms & Privacy Policy' : 'Activate WhatsApp Sales Agent'}
+              </p>
+              <p className="text-xs text-[var(--wa-ink-muted)]">
+                Device ID:{' '}
+                <span className="font-mono font-medium text-[var(--wa-ink)]">
+                  {status?.hwid || 'Detecting...'}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleCopyHwid}
+            className="px-4 py-2 rounded-full bg-[#25D366] hover:bg-[#1EBE5D] text-[#111B21] border border-[#111B21] text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+          >
+            {copiedHwid ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            {copiedHwid ? 'Copied ID' : 'Copy Device ID'}
+          </button>
+        </div>
+
+        {/* Main Activation or Terms Card */}
+        {status?.valid && status.needsTermsAcceptance ? (
+          <div className="bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] rounded-[24px] p-8 md:p-10 space-y-6">
+            <div className="space-y-2">
+              <h1 className="text-[26px] font-normal tracking-tight text-[var(--wa-ink)]">
+                Review Terms &amp; Privacy Policy
+              </h1>
+              <p className="text-sm text-[var(--wa-ink-muted)]">
+                Your license ({status.plan || 'Pro'}) is active. Please review and accept our updated
+                Terms of Service &amp; Zero-PII Privacy Policy (v{status.requiredTermsVersion || '1.0'}) to continue.
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border)] text-xs text-[var(--wa-ink-muted)] space-y-1.5">
+              <p className="font-semibold text-[var(--wa-ink)]">Summary of Commitments:</p>
+              <p>• Your contacts, phone numbers, chats, and API keys stay 100% locally on your PC.</p>
+              <p>• Only anonymous, aggregate usage statistics are shared with the license server.</p>
+              <p>• You agree to use automation responsibly and respect recipient opt-outs.</p>
+            </div>
+
+            {errorMsg && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-[#EA0038] flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setTermsTab('terms');
+                  setTermsModalOpen(true);
+                }}
+                className="text-sm font-medium text-[#008069] underline underline-offset-4 hover:opacity-80 flex items-center gap-1 cursor-pointer"
+              >
+                Read full Terms &amp; Privacy Policy <ExternalLink className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                disabled={activating}
+                onClick={() => void handleAcceptTermsOnly()}
+                className="px-6 py-2.5 rounded-full bg-[#25D366] hover:bg-[#1EBE5D] text-[#111B21] border border-[#111B21] text-sm font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              >
+                {activating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                I Agree &amp; Continue
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] rounded-[24px] p-8 md:p-11 grid grid-cols-1 md:grid-cols-12 gap-8 items-start">
+            {/* Left Column: 1-2-3 Steps matching screenshot */}
+            <div className="md:col-span-6 space-y-6">
+              <div>
+                <h1 className="text-[28px] leading-tight font-normal tracking-tight text-[var(--wa-ink)]">
+                  Activate workspace
+                </h1>
+                <p className="text-sm text-[var(--wa-ink-muted)] mt-2">
+                  Unlock bulk outreach, live WhatsApp inbox, and AI auto-reply on this PC.
+                </p>
+              </div>
+
+              <ol className="relative space-y-5 text-sm text-[var(--wa-ink)] pl-1">
+                <div className="absolute left-[13px] top-4 bottom-4 w-[1px] bg-[var(--wa-border-strong)]" />
+                <li className="relative flex items-start gap-3.5">
+                  <span className="w-6 h-6 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] text-xs font-semibold flex items-center justify-center shrink-0 z-10">
+                    1
+                  </span>
+                  <span className="pt-0.5">
+                    Enter the monthly <strong>License Key</strong> you received after purchase
+                  </span>
+                </li>
+                <li className="relative flex items-start gap-3.5">
+                  <span className="w-6 h-6 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] text-xs font-semibold flex items-center justify-center shrink-0 z-10">
+                    2
+                  </span>
+                  <span className="pt-0.5">
+                    Review and accept the <strong>Terms &amp; Privacy Policy</strong>
+                  </span>
+                </li>
+                <li className="relative flex items-start gap-3.5">
+                  <span className="w-6 h-6 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] text-xs font-semibold flex items-center justify-center shrink-0 z-10">
+                    3
+                  </span>
+                  <span className="pt-0.5">
+                    Scan the WhatsApp QR code inside to link your account
+                  </span>
+                </li>
+              </ol>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTermsTab('privacy');
+                  setTermsModalOpen(true);
+                }}
+                className="text-xs font-medium text-[#008069] underline underline-offset-4 hover:opacity-80 flex items-center gap-1 cursor-pointer"
+              >
+                How your data stays local <ExternalLink className="w-3 h-3" />
+              </button>
+            </div>
+
+            {/* Right Column: License Form */}
+            <form onSubmit={handleActivate} className="md:col-span-6 space-y-4">
+              {status?.error && status.code !== 'UNACTIVATED' && (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/30 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <span>{status.error}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--wa-ink)] mb-1.5">
+                  License Key
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-[var(--wa-ink-muted)] absolute left-3.5 top-3.5" />
+                  <input
+                    type="text"
+                    value={licenseKey}
+                    onChange={(e) => setLicenseKey(e.target.value)}
+                    placeholder="WA-XXXX-XXXX-XXXX"
+                    className="w-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] rounded-xl pl-10 pr-3.5 py-2.5 text-sm font-mono uppercase text-[var(--wa-ink)] placeholder:text-[var(--wa-ink-muted)] focus:outline-none focus:border-[#008069]"
+                    required
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2.5 cursor-pointer select-none pt-1">
+                <input
+                  type="checkbox"
+                  checked={termsAccepted}
+                  onChange={(e) => setTermsAccepted(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-[#008069] rounded cursor-pointer"
+                />
+                <span className="text-xs text-[var(--wa-ink-muted)] leading-relaxed">
+                  I agree to the{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTermsTab('terms');
+                      setTermsModalOpen(true);
+                    }}
+                    className="text-[#008069] font-semibold underline cursor-pointer"
+                  >
+                    Terms of Service
+                  </button>{' '}
+                  &amp;{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTermsTab('privacy');
+                      setTermsModalOpen(true);
+                    }}
+                    className="text-[#008069] font-semibold underline cursor-pointer"
+                  >
+                    Privacy Policy
+                  </button>
+                  .
+                </span>
+              </label>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanced((v) => !v)}
+                  className="text-[11px] text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)] flex items-center gap-1 cursor-pointer"
+                >
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${showAdvanced ? 'rotate-180' : ''}`}
+                  />
+                  License Server URL
+                </button>
+                {showAdvanced && (
+                  <div className="mt-2 relative">
+                    <Server className="w-3.5 h-3.5 text-[var(--wa-ink-muted)] absolute left-3 top-3" />
+                    <input
+                      type="url"
+                      value={serverUrl}
+                      onChange={(e) => setServerUrl(e.target.value)}
+                      placeholder="https://whatsapp-agent-license-server.vercel.app"
+                      className="w-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] rounded-xl pl-9 pr-3 py-2 text-xs text-[var(--wa-ink)] focus:outline-none focus:border-[#008069]"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {errorMsg && (
+                <div className="p-2.5 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-xs text-[#EA0038] dark:text-red-300">
+                  {errorMsg}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={activating || !licenseKey.trim()}
+                className="w-full py-2.5 px-5 rounded-full bg-[#25D366] hover:bg-[#1EBE5D] text-[#111B21] border border-[#111B21] text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {activating ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Activating...
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="w-4 h-4" />
+                    Activate License
+                  </>
+                )}
+              </button>
+            </form>
+          </div>
+        )}
+      </div>
+
+      {/* Footer matching WhatsApp Web */}
+      <div className="max-w-5xl w-full mx-auto text-center space-y-2 pb-2">
+        <div className="flex items-center justify-center gap-1.5 text-xs text-[var(--wa-ink-muted)]">
+          <Lock className="w-3.5 h-3.5" />
+          <span>Your contacts, phone numbers, and messages stay locally on your PC</span>
+        </div>
+        <div>
+          <button
+            type="button"
+            onClick={() => {
+              setTermsTab('terms');
+              setTermsModalOpen(true);
+            }}
+            className="text-[11px] text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)] underline cursor-pointer"
+          >
+            Terms &amp; Privacy Policy
+          </button>
+        </div>
+      </div>
+
+      <TermsModal
+        open={termsModalOpen}
+        onClose={() => setTermsModalOpen(false)}
+        initialTab={termsTab}
+        onAccept={
+          status?.valid && status.needsTermsAcceptance
+            ? async () => {
+                setTermsModalOpen(false);
+                await handleAcceptTermsOnly();
+              }
+            : () => {
+                setTermsAccepted(true);
+                setTermsModalOpen(false);
+              }
+        }
+        acceptLabel="Accept Terms"
+      />
     </div>
   );
 }

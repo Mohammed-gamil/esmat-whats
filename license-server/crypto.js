@@ -2,6 +2,26 @@ const crypto = require('crypto');
 
 const LEASE_DURATION_MS = 24 * 60 * 60 * 1000; // 24-hour signed lease
 
+const PLAN_DEFAULTS = {
+  'starter-monthly': { maxSessions: 1, maxMessagesPerDay: 150, allowAiAutoReply: true, allowGroupSuite: true },
+  'pro-monthly': { maxSessions: 3, maxMessagesPerDay: 500, allowAiAutoReply: true, allowGroupSuite: true },
+  'agency-monthly': { maxSessions: 10, maxMessagesPerDay: 2500, allowAiAutoReply: true, allowGroupSuite: true },
+  'trial-7d': { maxSessions: 1, maxMessagesPerDay: 50, allowAiAutoReply: true, allowGroupSuite: true },
+  annual: { maxSessions: 5, maxMessagesPerDay: 1500, allowAiAutoReply: true, allowGroupSuite: true },
+};
+
+function resolveEntitlements(record) {
+  const plan = record?.plan || 'pro-monthly';
+  const base = PLAN_DEFAULTS[plan] || PLAN_DEFAULTS['pro-monthly'];
+  const src = record?.entitlements || record || {};
+  return {
+    maxSessions: Math.max(1, Number(src.maxSessions || record?.maxSessions || base.maxSessions)),
+    maxMessagesPerDay: Math.max(1, Number(src.maxMessagesPerDay || record?.maxMessagesPerDay || base.maxMessagesPerDay)),
+    allowAiAutoReply: src.allowAiAutoReply !== undefined ? Boolean(src.allowAiAutoReply) : base.allowAiAutoReply,
+    allowGroupSuite: src.allowGroupSuite !== undefined ? Boolean(src.allowGroupSuite) : base.allowGroupSuite,
+  };
+}
+
 function base64UrlEncode(input) {
   const buf = Buffer.isBuffer(input) ? input : Buffer.from(String(input), 'utf8');
   return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
@@ -21,21 +41,23 @@ function generateLicenseKey() {
 }
 
 /**
- * Signs a 24h HWID-bound lease token using Ed25519.
+ * Signs a 24h HWID-bound lease token (including dynamic entitlements) using Ed25519.
  * Token format: `<base64url(payloadJson)>.<base64url(ed25519Signature)>`
  */
 function signLease(licenseRecord, hwid, privateKeyPem) {
   const now = Date.now();
   const licenseExpiresAt = new Date(licenseRecord.expiresAt).getTime();
   const leaseExp = Math.min(now + LEASE_DURATION_MS, licenseExpiresAt);
+  const entitlements = resolveEntitlements(licenseRecord);
 
   const payload = {
-    v: 1,
+    v: 2,
     keyId: licenseRecord.key.slice(-8),
     hwid,
     plan: licenseRecord.plan || 'pro-monthly',
     customerName: licenseRecord.customerName || 'Customer',
     maxSeats: licenseRecord.maxSeats || 1,
+    entitlements,
     iat: now,
     exp: leaseExp,
     licenseExpiresAt,
@@ -61,6 +83,8 @@ function timingSafeBearerMatch(authHeader, expectedSecret) {
 
 module.exports = {
   LEASE_DURATION_MS,
+  PLAN_DEFAULTS,
+  resolveEntitlements,
   generateLicenseKey,
   signLease,
   timingSafeBearerMatch,

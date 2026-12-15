@@ -27,6 +27,7 @@ const { spawn, execSync, execFileSync } = require('child_process');
 const fs = require('fs');
 const { LicenseManager } = require('./license/license-manager');
 const { DEFAULT_LICENSE_SERVER_URL } = require('./license/public-key');
+const { findDatabaseTemplate, syncSqliteFromTemplate } = require('./schema-sync');
 
 let licenseManager = null;
 let licenseHeartbeatTimer = null;
@@ -130,6 +131,39 @@ function syncPrismaSchema(dbPath, resourceRoot, prismaSchema, prismaSchemaFallba
   return true;
 }
 
+// Prefer the real Prisma CLI when it happens to be bundled (handles destructive
+// schema changes); otherwise fall back to the additive template sync above.
+function syncDatabaseSchema(dbPath, resourceRoot, prismaSchema, prismaSchemaFallback, templatePath) {
+  let cliSynced = false;
+  try {
+    cliSynced = syncPrismaSchema(dbPath, resourceRoot, prismaSchema, prismaSchemaFallback);
+  } catch (err) {
+    console.warn('[Database] prisma db push failed:', err.message);
+  }
+
+  let repair = null;
+  if (templatePath) {
+    try {
+      repair = syncSqliteFromTemplate(dbPath, templatePath);
+      if (repair) {
+        const { createdTables, addedColumns, createdIndexes } = repair;
+        if (createdTables.length || addedColumns.length || createdIndexes.length) {
+          console.log(
+            `[Database] Self-healed schema: ${createdTables.length} table(s), ` +
+            `${addedColumns.length} column(s), ${createdIndexes.length} index(es).`
+          );
+          if (createdTables.length) console.log('[Database] Created tables:', createdTables.join(', '));
+          if (addedColumns.length) console.log('[Database] Added columns:', addedColumns.join(', '));
+        }
+      }
+    } catch (err) {
+      console.warn('[Database] Template schema sync warning:', err.message);
+    }
+  }
+
+  return cliSynced || Boolean(repair);
+}
+
 function computeSchemaMarker(prismaSchema, prismaSchemaFallback) {
   const appVer = app.getVersion();
   const schemaPath = fs.existsSync(prismaSchema)
@@ -162,19 +196,11 @@ function setupUserDataDatabase() {
 
   const { resourceRoot, prismaSchema, prismaSchemaFallback } = getAppPaths();
   const currentMarker = computeSchemaMarker(prismaSchema, prismaSchemaFallback);
+  const templatePath = findDatabaseTemplate(resourceRoot);
 
   // First launch or empty database: copy the bundled database template or push schema.
   const needsInit = !fs.existsSync(dbPath) || fs.statSync(dbPath).size === 0;
   if (needsInit) {
-    const dbTemplateCandidates = [
-      path.join(resourceRoot, 'standalone', 'prisma', 'dev.db'),
-      path.join(resourceRoot, 'prisma', 'dev.db'),
-      path.join(__dirname, '..', 'prisma', 'dev.db'),
-    ];
-    const templatePath = dbTemplateCandidates.find((c) => {
-      try { return fs.existsSync(c) && fs.statSync(c).size > 0; } catch { return false; }
-    });
-
     if (templatePath) {
       console.log(`[Database] Initializing database from template: ${templatePath}`);
       try {
@@ -185,9 +211,9 @@ function setupUserDataDatabase() {
       }
     }
 
-    console.log('[Database] Ensuring Prisma schema is synced...');
+    console.log('[Database] Ensuring database schema is synced...');
     try {
-      if (syncPrismaSchema(dbPath, resourceRoot, prismaSchema, prismaSchemaFallback)) {
+      if (syncDatabaseSchema(dbPath, resourceRoot, prismaSchema, prismaSchemaFallback, templatePath)) {
         fs.writeFileSync(markerPath, currentMarker);
         console.log('[Database] Schema synced.');
       }
@@ -195,7 +221,7 @@ function setupUserDataDatabase() {
       console.warn('[Database] Schema sync warning:', err.message);
     }
   } else {
-    // Existing database: run `prisma db push --skip-generate` when app version/schema changes
+    // Existing database: back up + migrate when app version/schema changes.
     let savedMarker = '';
     try {
       if (fs.existsSync(markerPath)) {
@@ -203,21 +229,28 @@ function setupUserDataDatabase() {
       }
     } catch { /* ignore */ }
 
-    if (savedMarker !== currentMarker) {
+    const schemaChanged = savedMarker !== currentMarker;
+    if (schemaChanged) {
       console.log(`[Database] Schema/version upgrade detected (${savedMarker || 'none'} -> ${currentMarker}). Migrating existing SQLite DB...`);
       try {
         fs.copyFileSync(dbPath, `${dbPath}.bak`);
       } catch (bakErr) {
         console.warn('[Database] Pre-migration backup warning:', bakErr.message);
       }
-      try {
-        if (syncPrismaSchema(dbPath, resourceRoot, prismaSchema, prismaSchemaFallback)) {
+    }
+
+    // Always run the additive self-heal, even when the marker matches: a marker
+    // written by an older build can claim the DB is current while columns or
+    // tables added later are still missing. The check is cheap and idempotent.
+    try {
+      if (syncDatabaseSchema(dbPath, resourceRoot, prismaSchema, prismaSchemaFallback, templatePath)) {
+        if (schemaChanged || !fs.existsSync(markerPath)) {
           fs.writeFileSync(markerPath, currentMarker);
-          console.log('[Database] Existing database migrated cleanly.');
         }
-      } catch (err) {
-        console.warn('[Database] Existing DB migration warning:', err.message);
+        console.log('[Database] Existing database schema is up to date.');
       }
+    } catch (err) {
+      console.warn('[Database] Existing DB migration warning:', err.message);
     }
   }
   return dbPath;
@@ -683,8 +716,8 @@ ipcMain.handle('get-app-info', () => ({
   openwaBundled: fs.existsSync(getAppPaths().openwaEntry),
 }));
 ipcMain.handle('license:get-status', async () => getLicenseManager().getStatus());
-ipcMain.handle('license:activate', async (_event, { licenseKey, serverUrl }) =>
-  getLicenseManager().activate(licenseKey, serverUrl, app.getVersion())
+ipcMain.handle('license:activate', async (_event, { licenseKey, serverUrl, termsVersionAccepted }) =>
+  getLicenseManager().activate(licenseKey, serverUrl, app.getVersion(), termsVersionAccepted || '')
 );
 ipcMain.handle('license:refresh', async () =>
   getLicenseManager().verifyOnline(app.getVersion())
@@ -733,7 +766,7 @@ app.whenReady().then(async () => {
       console.warn('[AutoUpdater] Disabled:', e.message);
     }
 
-    // Silent background license verification on startup and every 6 hours
+    // Silent background license verification on startup and every 30 minutes
     getLicenseManager().verifyOnline(app.getVersion()).then((status) => {
       mainWindow?.webContents?.send('license-status', status);
     }).catch(() => {});
@@ -741,7 +774,7 @@ app.whenReady().then(async () => {
       getLicenseManager().verifyOnline(app.getVersion()).then((status) => {
         mainWindow?.webContents?.send('license-status', status);
       }).catch(() => {});
-    }, 6 * 60 * 60 * 1000);
+    }, 30 * 60 * 1000);
     if (licenseHeartbeatTimer.unref) licenseHeartbeatTimer.unref();
   } catch (err) {
     console.error('[Error] Server startup timeout:', err.message);

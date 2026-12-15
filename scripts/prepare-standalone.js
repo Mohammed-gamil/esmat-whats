@@ -8,9 +8,45 @@
 //   public/       -> .next/standalone/public
 //   prisma/       -> .next/standalone/prisma   (first-run SQLite init)
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
+
+function ensureDatabaseTemplate(prismaDir) {
+  const dbPath = path.join(prismaDir, 'dev.db');
+  if (fs.existsSync(dbPath) && fs.statSync(dbPath).size > 0) return;
+
+  const schemaPath = path.join(prismaDir, 'schema.prisma');
+  const prismaCli = path.join(ROOT, 'node_modules', 'prisma', 'build', 'index.js');
+  if (!fs.existsSync(schemaPath) || !fs.existsSync(prismaCli)) {
+    throw new Error('[standalone] Cannot generate prisma/dev.db: schema or Prisma CLI is missing.');
+  }
+
+  const tempDbPath = path.join(os.tmpdir(), `wa-schema-template-${process.pid}-${Date.now()}.db`);
+  try {
+    execFileSync(
+      process.execPath,
+      [prismaCli, 'db', 'push', `--schema=${schemaPath}`, '--skip-generate'],
+      {
+        env: { ...process.env, DATABASE_URL: `file:${tempDbPath}` },
+        stdio: 'pipe',
+        timeout: 120000,
+        windowsHide: true,
+      }
+    );
+    fs.copyFileSync(tempDbPath, dbPath);
+    console.log('[standalone] Generated database template from schema.prisma.');
+  } catch (err) {
+    const details = err.stderr ? String(err.stderr).trim() : err.message;
+    throw new Error(`[standalone] Failed to generate database template: ${details}`);
+  } finally {
+    for (const suffix of ['', '-journal', '-shm', '-wal']) {
+      try { fs.rmSync(`${tempDbPath}${suffix}`, { force: true }); } catch { /* ignore cleanup errors */ }
+    }
+  }
+}
 
 function copyDir(src, dest) {
   if (!fs.existsSync(src)) {
@@ -36,6 +72,7 @@ function main() {
   copyDir(path.join(ROOT, '.next', 'static'), path.join(ROOT, '.next', 'standalone', '.next', 'static'));
   copyDir(path.join(ROOT, 'public'), path.join(ROOT, '.next', 'standalone', 'public'));
   copyDir(path.join(ROOT, 'prisma'), path.join(ROOT, '.next', 'standalone', 'prisma'));
+  ensureDatabaseTemplate(path.join(ROOT, '.next', 'standalone', 'prisma'));
 
   pruneForeignNativeBins();
 

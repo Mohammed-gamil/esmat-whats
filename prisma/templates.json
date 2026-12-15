@@ -1,0 +1,80 @@
+[
+  {
+    "id": "tpl_exam_results",
+    "name": "Academic Exam Results Broadcast (Arabic & English)",
+    "description": "Compatible with CSV files containing name, phone, course, result, grade or Arabic headers (الاسم, النتيجة, الكورس).",
+    "requiredVariables": [
+      "name",
+      "result",
+      "course"
+    ],
+    "variations": [
+      {
+        "id": "var_1",
+        "title": "Variation 1 (Arabic Friendly)",
+        "content": "مرحبا {{name}}، تم إعلان نتيجة اختبار {{course}}: {{result}} (التقدير: {{grade}}). مبروك والتوفيق دائماً!"
+      },
+      {
+        "id": "var_2",
+        "title": "Variation 2 (English Announcement)",
+        "content": "Dear {{name}}, this is an official update regarding your {{course}} assessment. Status: {{result}} with Grade {{grade}}."
+      },
+      {
+        "id": "var_3",
+        "title": "Variation 3 (Direct Result Notice)",
+        "content": "أهلاً {{name}}! نود إعلامك بأن نتيجة مقرر {{course}} هي {{result}}. نتمنى لك المزيد من النجاح!"
+      }
+    ],
+    "createdAt": "2026-08-01T10:00:00.000Z",
+    "updatedAt": "2026-08-01T10:00:00.000Z"
+  },
+  {
+    "id": "tpl_b2b_outreach",
+    "name": "B2B Cold Outreach Campaign",
+    "description": "Compatible with CSV files containing name, phone, company, offer.",
+    "requiredVariables": [
+      "name",
+      "company",
+      "offer"
+    ],
+    "variations": [
+      {
+        "id": "var_b2b_1",
+        "title": "Variation 1 (Direct Value Prop)",
+        "content": "Hi {{name}}, noticed your work at {{company}}. We are currently offering {{offer}} for team growth. Would love to share details!"
+      },
+      {
+        "id": "var_b2b_2",
+        "title": "Variation 2 (Short Inquiry)",
+        "content": "Hello {{name}}, hope all is well at {{company}}. We have an exclusive update regarding {{offer}}. Let me know if you would like a quick overview."
+      }
+    ],
+    "createdAt": "2026-08-02T12:00:00.000Z",
+    "updatedAt": "2026-08-02T12:00:00.000Z"
+  },
+  {
+    "id": "tpl_billing_notice",
+    "name": "Billing & Invoice Reminders",
+    "description": "Compatible with CSV files containing name, mobile, invoice_id, amount, due_date.",
+    "requiredVariables": [
+      "name",
+      "invoice_id",
+      "amount",
+      "due_date"
+    ],
+    "variations": [
+      {
+        "id": "var_bill_1",
+        "title": "Standard Reminder",
+        "content": "Hi {{name}}, friendly reminder that invoice {{invoice_id}} for {{amount}} is due on {{due_date}}. Thank you!"
+      },
+      {
+        "id": "var_bill_2",
+        "title": "Urgent Notification",
+        "content": "Hello {{name}}, your account statement {{invoice_id}} totaling {{amount}} is scheduled for {{due_date}}. Please verify payment."
+      }
+    ],
+    "createdAt": "2026-08-03T14:00:00.000Z",
+    "updatedAt": "2026-08-03T14:00:00.000Z"
+  }
+]

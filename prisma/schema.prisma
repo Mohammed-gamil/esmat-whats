@@ -136,6 +136,11 @@ model SystemSetting {
   dailySentDate         String  @default("")
   defaultCountryCode    String  @default("20")
 
+  // --- Legal Consent & Appearance ---
+  termsAcceptedVersion  String    @default("")
+  termsAcceptedAt       DateTime?
+  uiTheme               String    @default("light")
+
   /// Freshness filter
   freshnessFilter String @default("7d")
 
@@ -224,4 +229,20 @@ model CampaignJob {
   scheduledAt DateTime?
   stateJson   String    @default("{}")
   updatedAt   DateTime  @updatedAt
+}
+
+/// Zero-PII Behavioral Telemetry Buffer (only aggregate numeric counters leave device)
+model TelemetryState {
+  id            String    @id @default("default")
+  pendingJson   String    @default("{}")
+  localSalt     String    @default("")
+  lastFlushedAt DateTime?
+  updatedAt     DateTime  @updatedAt
+}
+
+/// Local-Only Salted Hash Dedup Table (NEVER leaves the customer's PC)
+model TelemetryContactHash {
+  hash        String   @id
+  countryIso  String   @default("UNKNOWN")
+  firstSeenAt DateTime @default(now())
 }

@@ -21,6 +21,8 @@ const has = (p) => { try { return fs.existsSync(path.join(root, p)); } catch { r
 const iconBase = path.join(root, 'public', 'icon');
 const iconIco = path.join(root, 'public', 'icon.ico');
 const setupIcon = has('public/icon.ico') ? iconIco : undefined;
+const signingCertificate = process.env.WIN_CSC_LINK;
+const signingPassword = process.env.WIN_CSC_KEY_PASSWORD;
 
 // Bundle the OpenWA sidecar only when staged (keeps dev builds light).
 // scripts/prepare-openwa-bundle.js stages ./openwa-bundle (dist + prod
@@ -129,6 +131,10 @@ module.exports = {
         description: 'Autonomous WhatsApp AI Sales Representative — dashboard + gateway in one app',
         noDelta: true,
         noMsi: true,
+        ...(signingCertificate ? {
+          certificateFile: signingCertificate,
+          ...(signingPassword ? { certificatePassword: signingPassword } : {}),
+        } : {}),
         ...(setupIcon ? { setupIcon } : {}),
       },
     },

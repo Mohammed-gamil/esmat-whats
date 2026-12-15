@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { WhatsAppService } from "@/services/whatsapp-service";
 import { SendChatMessageSchema } from "@/domain/whatsapp/validation";
 import { requireValidLicense } from "@/lib/license/guard";
+import { trackEvent } from "@/lib/telemetry";
 
 export const dynamic = "force-dynamic";
 
@@ -119,6 +120,10 @@ export async function PATCH(
       },
     });
 
+    if (data.isHumanHandled === true && !existing.isHumanHandled) {
+      void trackEvent("ai_friction", { manualTakeover: true });
+    }
+
     return NextResponse.json({
       success: true,
       outreach: {
@@ -166,6 +171,10 @@ export async function POST(
     }
 
     const message = await WhatsAppService.sendMessage(id, parsed.data.message);
+    void trackEvent("inbox_manual_reply");
+    if (!existing.isHumanHandled) {
+      void trackEvent("ai_friction", { manualTakeover: true });
+    }
 
     // Human replied manually -> mark human takeover active and clear unread badge
     const outreach = await prisma.whatsAppOutreach.update({

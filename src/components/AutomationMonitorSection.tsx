@@ -446,6 +446,11 @@ export function AutomationMonitorSection({
    * Export full Delivery Report CSV (uses server ?format=csv when available, or builds from current queue).
    */
   const handleExportDeliveryReportCsv = async () => {
+    void fetch('/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event: 'csv_report_export' }),
+    }).catch(() => {});
     try {
       const serverRes = await fetch('/api/whatsapp/automation-runner?format=csv', {
         cache: 'no-store',
@@ -547,54 +552,48 @@ export function AutomationMonitorSection({
   const currentDelaySec = minDelaySec;
 
   return (
-    <div className="glass-panel rounded-2xl p-6 shadow-2xl space-y-6">
+    <div className="wa-card p-6 md:p-7 space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#10b981]/15 border border-[#10b981]/30 flex items-center justify-center text-[#10b981] font-bold shadow-inner">
-            <Activity className="w-5 h-5" />
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--wa-border)] pb-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-8 h-8 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] flex items-center justify-center text-sm font-semibold text-[var(--wa-ink)] shrink-0">
+            5
           </div>
           <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                <span>Step 5: Automation Monitor & Live Queue</span>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h2 className="text-[20px] font-normal text-[var(--wa-ink)]">
+                Launch &amp; live queue monitor
               </h2>
               <span
-                className={`px-2.5 py-0.5 rounded-full text-xs font-mono border font-semibold ${
-                  executionState.status === 'running'
-                    ? 'bg-[#10b981]/20 text-[#10b981] border-[#10b981]/40 animate-pulse'
-                    : executionState.status === 'scheduled'
-                    ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                className={`px-3 py-0.5 rounded-full text-xs border font-medium ${
+                  executionState.status === 'running' || executionState.status === 'completed'
+                    ? 'wa-alert-mint'
                     : executionState.status === 'paused'
-                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                    : executionState.status === 'completed'
-                    ? 'bg-[#00a884]/20 text-[#25D366] border-[#00a884]/40'
-                    : 'bg-[#0b141a] text-white/50 border-white/10'
+                    ? 'wa-alert-warn'
+                    : 'bg-[var(--wa-panel-alt)] text-[var(--wa-ink-muted)] border-[var(--wa-border-strong)]'
                 }`}
               >
                 Status: {executionState.status.toUpperCase()}
               </span>
 
-              {/* Background Server Execution Badge */}
-              <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-[10px] font-mono flex items-center gap-1">
-                <Server className="w-3 h-3 text-cyan-400" />
-                <span>24/7 Server Background Job</span>
+              <span className="px-2.5 py-0.5 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] text-[var(--wa-ink-muted)] text-[11px] flex items-center gap-1">
+                <Server className="w-3 h-3 text-[#008069]" />
+                <span>24/7 Background Worker</span>
               </span>
             </div>
-            <p className="text-xs text-white/50 mt-0.5">
-              Runs persistently on the server. You can safely close your browser or navigate away anytime.
+            <p className="text-xs text-[var(--wa-ink-muted)] mt-0.5">
+              Runs persistently in background even if you switch tabs.
             </p>
           </div>
         </div>
 
         {/* Action Controls */}
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Resend to Failed Numbers button (prominent if there are failed items) */}
           {failedCount > 0 && executionState.status !== 'running' && (
             <button
               onClick={handleRetryFailedMessages}
               disabled={isActionLoading}
-              className="px-4 py-2.5 text-xs font-bold rounded-xl bg-rose-500 hover:bg-rose-600 text-white shadow-lg shadow-rose-500/25 transition-all flex items-center gap-2 cursor-pointer animate-pulse disabled:opacity-50"
+              className="px-4 py-2 text-xs font-semibold rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-50"
               title="Resend messages to all failed numbers in background"
             >
               {isActionLoading ? (
@@ -602,7 +601,7 @@ export function AutomationMonitorSection({
               ) : (
                 <RotateCcw className="w-4 h-4" />
               )}
-              <span>Resend to Failed ({failedCount})</span>
+              <span>Retry failed ({failedCount})</span>
             </button>
           )}
 
@@ -610,35 +609,35 @@ export function AutomationMonitorSection({
             <button
               onClick={handleStartAutomation}
               disabled={isActionLoading || rows.length === 0}
-              className="px-5 py-2.5 text-xs font-bold rounded-xl bg-brand-gradient hover:opacity-90 text-white shadow-brand-glow transition-all flex items-center gap-2 disabled:opacity-40 cursor-pointer"
+              className="px-5 py-2.5 text-xs wa-pill-primary flex items-center gap-2 disabled:opacity-40 cursor-pointer"
             >
               {isActionLoading ? (
                 <RefreshCw className="w-4 h-4 animate-spin" />
               ) : scheduledAt ? (
                 <CalendarClock className="w-4 h-4" />
               ) : (
-                <Play className="w-4 h-4 fill-white" />
+                <Play className="w-4 h-4 fill-current" />
               )}
-              <span>{scheduledAt ? 'Schedule Campaign' : 'Start Background Automation'}</span>
+              <span>{scheduledAt ? 'Schedule campaign' : 'Start campaign'}</span>
             </button>
           ) : executionState.status === 'running' || executionState.status === 'scheduled' ? (
             <button
               onClick={handlePauseAutomation}
               disabled={isActionLoading}
-              className="px-4 py-2.5 text-xs font-bold rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              className="px-4 py-2 text-xs rounded-full wa-alert-warn font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50"
             >
-              <Pause className="w-4 h-4 fill-amber-300" />
-              <span>{executionState.status === 'scheduled' ? 'Pause Schedule' : 'Pause'}</span>
+              <Pause className="w-4 h-4 fill-current" />
+              <span>{executionState.status === 'scheduled' ? 'Pause schedule' : 'Pause'}</span>
             </button>
           ) : (
             <div className="flex items-center gap-2">
               <button
                 onClick={handleResumeAutomation}
                 disabled={isActionLoading}
-                className="px-4 py-2.5 text-xs font-bold rounded-xl bg-[#10b981] hover:bg-[#10b981]/90 text-[#0b141a] font-bold transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                className="px-5 py-2 text-xs wa-pill-primary flex items-center gap-2 cursor-pointer disabled:opacity-50"
               >
-                <Play className="w-4 h-4 fill-[#0b141a]" />
-                <span>Resume Execution</span>
+                <Play className="w-4 h-4 fill-current" />
+                <span>Resume</span>
               </button>
               {rows.length > 0 &&
                 parseResult?.filename &&
@@ -646,11 +645,11 @@ export function AutomationMonitorSection({
                   <button
                     onClick={handleStartAutomation}
                     disabled={isActionLoading}
-                    className="px-4 py-2.5 text-xs font-bold rounded-xl bg-brand-gradient hover:opacity-90 text-white shadow-brand-glow transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                    className="px-4 py-2 text-xs wa-pill-secondary flex items-center gap-2 cursor-pointer disabled:opacity-50"
                     title="Auto-save current paused progress and start the newly loaded file"
                   >
-                    <Play className="w-4 h-4 fill-white" />
-                    <span>Start New File</span>
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>Start new file</span>
                   </button>
                 )}
             </div>
@@ -660,7 +659,7 @@ export function AutomationMonitorSection({
             <button
               onClick={handleStopAutomation}
               disabled={isActionLoading}
-              className="px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-[#0b141a] hover:bg-rose-500/20 hover:text-rose-300 border border-white/10 text-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+              className="p-2.5 text-xs wa-pill-secondary hover:border-[#DC2626] hover:text-[#991B1B] cursor-pointer disabled:opacity-50"
               title="Stop & Reset Queue"
             >
               <Square className="w-4 h-4" />
@@ -671,21 +670,21 @@ export function AutomationMonitorSection({
             <button
               onClick={handleSaveCurrentCampaign}
               disabled={isActionLoading}
-              className="px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-[#0b141a] hover:bg-cyan-500/20 hover:text-cyan-200 border border-white/10 text-slate-200 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="px-3.5 py-2 text-xs wa-pill-secondary flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               title="Save current campaign progress so you can switch to another Excel/CSV and resume later"
             >
-              <Bookmark className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Save Progress</span>
+              <Bookmark className="w-3.5 h-3.5 text-[#008069]" />
+              <span>Save progress</span>
             </button>
           )}
 
           {savedCampaigns.length > 0 && (
             <button
               onClick={() => setShowSavedCampaigns((prev) => !prev)}
-              className="px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-[#0b141a] hover:bg-white/10 border border-white/10 text-cyan-300 transition-colors flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-2 text-xs wa-pill-secondary flex items-center gap-1.5 cursor-pointer"
               title="View and resume previously saved campaigns"
             >
-              <FolderOpen className="w-3.5 h-3.5" />
+              <FolderOpen className="w-3.5 h-3.5 text-[#008069]" />
               <span>Saved ({savedCampaigns.length})</span>
             </button>
           )}
@@ -694,28 +693,28 @@ export function AutomationMonitorSection({
 
       {/* Saved Campaigns Drawer */}
       {showSavedCampaigns && savedCampaigns.length > 0 && (
-        <div className="p-4 rounded-xl bg-[#0b141a] border border-cyan-500/30 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-bold text-cyan-200 flex items-center gap-2 uppercase tracking-wider font-mono">
-              <FolderOpen className="w-4 h-4 text-cyan-400" />
-              <span>Saved Campaign Progress ({savedCampaigns.length})</span>
+        <div className="p-4 wa-card-soft space-y-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <h3 className="text-xs font-semibold text-[var(--wa-ink)] flex items-center gap-2">
+              <FolderOpen className="w-4 h-4 text-[#008069]" />
+              <span>Saved campaign progress ({savedCampaigns.length})</span>
             </h3>
-            <span className="text-[11px] text-white/45">
-              Previous campaigns are auto-saved when you start a new Excel/CSV
+            <span className="text-[11px] text-[var(--wa-ink-muted)]">
+              Auto-saved whenever you start a new file
             </span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-60 overflow-y-auto pr-1">
             {savedCampaigns.map((camp) => (
               <div
                 key={camp.id}
-                className="p-3 rounded-lg bg-[#111b21]/60 border border-white/10 flex items-center justify-between gap-3"
+                className="p-3 rounded-xl bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] flex items-center justify-between gap-3"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="text-xs font-semibold text-white truncate">{camp.name}</div>
-                  <div className="text-[11px] font-mono text-white/55 mt-0.5 flex items-center gap-2 flex-wrap">
-                    <span className="text-[#10b981]">{camp.sentCount}/{camp.totalRecipients} sent</span>
-                    {camp.queuedCount > 0 && <span className="text-cyan-300">{camp.queuedCount} left</span>}
-                    {camp.failedCount > 0 && <span className="text-rose-400">{camp.failedCount} failed</span>}
+                  <div className="text-xs font-semibold text-[var(--wa-ink)] truncate">{camp.name}</div>
+                  <div className="text-[11px] text-[var(--wa-ink-muted)] mt-0.5 flex items-center gap-2 flex-wrap">
+                    <span className="text-[#008069] font-medium">{camp.sentCount}/{camp.totalRecipients} sent</span>
+                    {camp.queuedCount > 0 && <span>{camp.queuedCount} left</span>}
+                    {camp.failedCount > 0 && <span className="text-[#991B1B] font-medium">{camp.failedCount} failed</span>}
                     <span>• {new Date(camp.updatedAt).toLocaleString()}</span>
                   </div>
                 </div>
@@ -724,7 +723,7 @@ export function AutomationMonitorSection({
                     type="button"
                     onClick={() => handleRestoreSavedCampaign(camp.id)}
                     disabled={isActionLoading}
-                    className="px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-[#10b981]/20 hover:bg-[#10b981]/30 border border-[#10b981]/40 text-[#10b981] transition-colors cursor-pointer disabled:opacity-40"
+                    className="px-3 py-1 text-[11px] wa-pill-primary cursor-pointer disabled:opacity-40"
                   >
                     Restore
                   </button>
@@ -732,7 +731,7 @@ export function AutomationMonitorSection({
                     type="button"
                     onClick={() => handleDeleteSavedCampaign(camp.id)}
                     disabled={isActionLoading}
-                    className="p-1.5 rounded-lg bg-white/5 hover:bg-rose-500/20 text-white/50 hover:text-rose-300 transition-colors cursor-pointer disabled:opacity-40"
+                    className="p-1.5 rounded-full hover:bg-[#FEF2F2] text-[var(--wa-ink-muted)] hover:text-[#991B1B] transition-colors cursor-pointer disabled:opacity-40"
                     title="Delete saved snapshot"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -746,9 +745,9 @@ export function AutomationMonitorSection({
 
       {/* Scheduled Campaign Banner */}
       {(executionState.status === 'scheduled' || executionState.scheduledAt) && (
-        <div className="p-3.5 rounded-xl bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 text-xs flex items-center justify-between gap-3 flex-wrap">
+        <div className="p-3.5 rounded-2xl wa-alert-mint text-xs flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2">
-            <CalendarClock className="w-4 h-4 text-cyan-400 shrink-0" />
+            <CalendarClock className="w-4 h-4 shrink-0 text-[#008069]" />
             <span>
               <strong>Scheduled Campaign:</strong>{' '}
               {executionState.scheduledAt
@@ -757,7 +756,7 @@ export function AutomationMonitorSection({
               {executionState.sessionId ? ` • Session: ${executionState.sessionId}` : ''}
             </span>
           </div>
-          <span className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/30 font-mono text-[10px] uppercase">
+          <span className="px-2.5 py-0.5 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] text-[10px] font-semibold uppercase">
             {executionState.status}
           </span>
         </div>
@@ -765,57 +764,56 @@ export function AutomationMonitorSection({
 
       {/* Progress Metrics Banner & Countdown Timer */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        {/* Progress Bar Metric */}
-        <div className="p-4 rounded-xl bg-[#0b141a] border border-white/10 space-y-2 col-span-1 md:col-span-2">
-          <div className="flex items-center justify-between text-xs font-semibold">
-            <span className="text-slate-200">Total Batch Progress:</span>
-            <span className="font-mono text-[#10b981] font-bold">{progressPercent}%</span>
+        <div className="p-4 wa-card-soft space-y-2.5 col-span-1 md:col-span-2">
+          <div className="flex items-center justify-between text-xs font-semibold text-[var(--wa-ink)]">
+            <span>Batch progress</span>
+            <span className="font-mono text-[#008069] dark:text-[#25D366]">{progressPercent}%</span>
           </div>
-          <div className="w-full h-3 bg-[#111b21] rounded-full overflow-hidden p-0.5">
+          <div className="w-full h-2.5 bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] rounded-full overflow-hidden">
             <div
-              className="h-full bg-gradient-to-r from-[#00a884] via-[#25D366] to-[#10b981] rounded-full transition-all duration-500"
+              className="h-full bg-[#25D366] rounded-full transition-all duration-500"
               style={{ width: `${progressPercent}%` }}
             />
           </div>
-          <div className="flex items-center justify-between text-[11px] font-mono pt-1 flex-wrap gap-2">
-            <span className="text-emerald-400 font-semibold">✓ Sent: {sentCount}</span>
-            <span className={failedCount > 0 ? 'text-rose-400 font-bold' : 'text-white/50'}>
-              ✗ Failed: {failedCount}
+          <div className="flex items-center justify-between text-xs pt-1 flex-wrap gap-2">
+            <span className="text-[#008069] dark:text-[#25D366] font-semibold">Sent: {sentCount}</span>
+            <span className={failedCount > 0 ? 'text-[#991B1B] font-semibold' : 'text-[var(--wa-ink-muted)]'}>
+              Failed: {failedCount}
             </span>
-            <span className={skippedDncCount > 0 ? 'text-amber-300 font-bold' : 'text-white/50'}>
-              ⊘ Skipped DNC: {skippedDncCount}
+            <span className={skippedDncCount > 0 ? 'text-[#92400E] font-semibold' : 'text-[var(--wa-ink-muted)]'}>
+              Skipped DNC: {skippedDncCount}
             </span>
-            <span className="text-white/50">Total: {totalCount}</span>
+            <span className="text-[var(--wa-ink-muted)]">Total: {totalCount}</span>
           </div>
         </div>
 
         {/* Pacing Delay Countdown Display */}
-        <div className="p-4 rounded-xl bg-[#0b141a] border border-[#00a884]/30 flex items-center justify-between col-span-1 md:col-span-2">
+        <div className="p-4 wa-card-soft flex items-center justify-between col-span-1 md:col-span-2">
           <div>
-            <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-              <Clock className="w-4 h-4 text-[#25D366]" />
-              <span>Inter-Message Countdown Timer:</span>
+            <span className="text-xs font-semibold text-[var(--wa-ink)] flex items-center gap-1.5">
+              <Clock className="w-4 h-4 text-[#008069]" />
+              <span>Inter-message countdown</span>
             </span>
-            <p className="text-xs text-white/50 mt-0.5">
+            <p className="text-xs text-[var(--wa-ink-muted)] mt-0.5">
               {executionState.status === 'scheduled' && executionState.scheduledAt
                 ? `Scheduled for ${new Date(executionState.scheduledAt).toLocaleTimeString()}...`
                 : executionState.status === 'running' && executionState.remainingSecondsForNext > 0
-                ? 'Server randomized anti-ban pacing active...'
+                ? 'Randomized anti-ban wait active...'
                 : executionState.status === 'running'
-                ? 'Server dispatching message...'
+                ? 'Dispatching message...'
                 : executionState.status === 'paused'
-                ? 'Server execution paused'
-                : 'Waiting for next dispatch step'}
+                ? 'Paused'
+                : 'Ready to start'}
             </p>
           </div>
 
           <div className="text-right">
-            <span className="text-2xl font-bold font-mono text-[#25D366]">
+            <span className="text-2xl font-normal font-mono text-[var(--wa-ink)]">
               {executionState.remainingSecondsForNext > 0
                 ? formatSeconds(executionState.remainingSecondsForNext)
                 : `${currentDelaySec}s`}
             </span>
-            <span className="block text-[10px] text-[#25D366]/80 font-mono">
+            <span className="block text-[11px] text-[var(--wa-ink-muted)]">
               Jitter: {minDelaySec === maxDelaySec ? formatSeconds(minDelaySec) : `${minDelaySec}s–${maxDelaySec}s`}
             </span>
           </div>
@@ -824,18 +822,16 @@ export function AutomationMonitorSection({
 
       {/* Recipient Queue Table & Terminal Log 2-Column Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Recipient Queue Table Column */}
         <div className="space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            {/* Filter Tabs */}
-            <div className="flex items-center gap-1 p-1 bg-[#0b141a] border border-white/10 rounded-xl text-xs font-mono flex-wrap">
+            <div className="flex items-center gap-1 p-1 bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] rounded-full text-xs flex-wrap">
               <button
                 type="button"
                 onClick={() => setActiveFilter('all')}
-                className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                className={`px-3 py-1 rounded-full transition-colors cursor-pointer ${
                   activeFilter === 'all'
-                    ? 'bg-brand-gradient text-white font-bold shadow-sm'
-                    : 'text-white/60 hover:text-white'
+                    ? 'bg-[#25D366] text-[#111B21] font-semibold'
+                    : 'text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)]'
                 }`}
               >
                 All ({totalCount})

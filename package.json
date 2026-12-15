@@ -21,6 +21,7 @@
     "lint": "next lint",
     "test": "jest",
     "db:push": "prisma db push",
+    "db:repair": "node scripts/repair-user-database.js",
     "docker:build": "docker compose build",
     "docker:up": "docker compose up -d",
     "docker:down": "docker compose down"

@@ -1,118 +1,264 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  Send,
+  Inbox,
+  Bot,
+  Users,
+  Smartphone,
+  Sun,
+  Moon,
+  ShieldCheck,
+  MessageCircle,
+} from 'lucide-react';
 import { CsvAutomationAgent } from '@/components/CsvAutomationAgent';
-import { OpenWaSessionsView } from '@/components/OpenWaSessionsView';
-import { GroupSuiteManager } from '@/components/groups/GroupSuiteManager';
-import { AiAutoReplySettings } from '@/components/AiAutoReplySettings';
 import { WhatsAppAgentTab } from '@/components/WhatsAppAgentTab';
-import { LicenseGate } from '@/components/LicenseGate';
+import { AiAutoReplySettings } from '@/components/AiAutoReplySettings';
+import { GroupSuiteManager } from '@/components/groups/GroupSuiteManager';
+import { OpenWaSessionsView } from '@/components/OpenWaSessionsView';
+import { LicenseGate, ClientLicenseStatus } from '@/components/LicenseGate';
 import { LicenseBadge } from '@/components/LicenseBadge';
-import { MessageCircle, Layers, FileSpreadsheet, Users, Bot, Inbox } from 'lucide-react';
+import { TermsModal } from '@/components/TermsModal';
+import { UpdateBanner } from '@/components/UpdateBanner';
 
-export default function Home() {
-  const [activeTab, setActiveTab] = useState<
-    'automation' | 'inbox' | 'ai-reply' | 'sessions' | 'groups'
-  >('automation');
+type WorkspaceTab = 'automation' | 'inbox' | 'ai-reply' | 'groups' | 'sessions';
 
-  const navItems: Array<{
-    id: typeof activeTab;
-    label: string;
-    icon: React.ReactNode;
-  }> = [
-    {
-      id: 'automation',
-      label: 'Bulk Sender',
-      icon: <FileSpreadsheet className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: 'inbox',
-      label: 'Live Inbox',
-      icon: <Inbox className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: 'ai-reply',
-      label: 'AI Auto-Reply',
-      icon: <Bot className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: 'groups',
-      label: 'Groups',
-      icon: <Users className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: 'sessions',
-      label: 'Sessions',
-      icon: <Layers className="w-4 h-4 shrink-0" />,
-    },
-  ];
+const NAV_ITEMS: Array<{
+  id: WorkspaceTab;
+  label: string;
+  subtitle: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  {
+    id: 'automation',
+    label: 'Bulk Sender',
+    subtitle: 'Excel & CSV Personalized Campaigns',
+    icon: Send,
+  },
+  {
+    id: 'inbox',
+    label: 'Chats',
+    subtitle: 'Live Inbox & Human Handover',
+    icon: Inbox,
+  },
+  {
+    id: 'ai-reply',
+    label: 'AI Auto-Reply',
+    subtitle: 'BYOK LLM Sales Assistant',
+    icon: Bot,
+  },
+  {
+    id: 'groups',
+    label: 'Groups',
+    subtitle: 'Group Extractor & Member Tools',
+    icon: Users,
+  },
+  {
+    id: 'sessions',
+    label: 'Linked Devices',
+    subtitle: 'WhatsApp Sessions & QR Pairing',
+    icon: Smartphone,
+  },
+];
+
+function WorkspaceShell({
+  licStatus,
+  refreshLic,
+}: {
+  licStatus: ClientLicenseStatus;
+  refreshLic: () => Promise<void>;
+}) {
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('automation');
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [termsOpen, setTermsOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('wa_ui_theme');
+      const resolved = saved === 'dark' || saved === 'light' ? saved : licStatus.uiTheme || 'light';
+      setTheme(resolved);
+      if (resolved === 'dark') {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      } else {
+        document.documentElement.removeAttribute('data-theme');
+      }
+    } catch { /* ignore */ }
+  }, [licStatus.uiTheme]);
+
+  useEffect(() => {
+    void fetch('/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event: 'app_launch' }),
+    }).catch(() => {});
+  }, []);
+
+  const handleSelectTab = useCallback((tab: WorkspaceTab) => {
+    setActiveTab(tab);
+    void fetch('/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event: 'tab_visit', tab }),
+    }).catch(() => {});
+  }, []);
+
+  const toggleTheme = async () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    try {
+      localStorage.setItem('wa_ui_theme', next);
+      if (next === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+      else document.documentElement.removeAttribute('data-theme');
+    } catch { /* ignore */ }
+    await fetch('/api/license', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'set-theme', theme: next }),
+    }).catch(() => {});
+  };
+
+  const currentNav = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
+  const dailySent = licStatus.usage?.dailySent ?? 0;
+  const maxMsgs = licStatus.entitlements?.maxMessagesPerDay ?? licStatus.usage?.maxMessagesPerDay ?? 500;
+  const maxSessions = licStatus.entitlements?.maxSessions ?? licStatus.usage?.maxSessions ?? 3;
 
   return (
-    <LicenseGate>
-      {(licenseStatus, refreshLicense) => (
-        <main className="min-h-screen text-[#e9edef] p-3 md:p-6 space-y-5 max-w-7xl mx-auto">
-          {/* Compact WhatsApp-themed Header */}
-          <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 glass-panel rounded-2xl px-4 py-3.5 shadow-2xl">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-brand-gradient flex items-center justify-center text-white font-bold shadow-brand-glow ring-1 ring-[#25D366]/40 shrink-0">
-                <MessageCircle className="w-5 h-5 text-white stroke-[2.25]" />
-              </div>
-              <div className="min-w-0">
-                <h1 className="text-base sm:text-lg font-bold text-[#e9edef] flex items-center gap-2 flex-wrap">
-                  <span>WhatsApp Automation</span>
-                  <span className="px-2 py-0.5 rounded-full bg-[#00a884]/15 text-[#25D366] text-[11px] border border-[#00a884]/35 font-mono font-semibold">
-                    v1.1
-                  </span>
-                  <LicenseBadge status={licenseStatus} onRefresh={refreshLicense} />
-                </h1>
-                <p className="text-[11px] text-[#8696a0] truncate">
-                  Bulk Outreach, Live CRM Inbox, AI Auto-Reply &amp; Session Gateway
-                </p>
-              </div>
+    <div className="min-h-screen h-screen flex bg-[var(--wa-app-bg)] text-[var(--wa-ink)] overflow-hidden">
+      {/* Authentic WhatsApp Desktop Left Vertical Icon Rail */}
+      <aside className="w-16 shrink-0 bg-[var(--wa-panel)] border-r border-[var(--wa-border)] flex flex-col items-center justify-between py-4 select-none">
+        <div className="flex flex-col items-center gap-2.5 w-full">
+          {/* App Mark */}
+          <div
+            className="w-10 h-10 rounded-full bg-[#25D366] border border-[#111B21] text-[#111B21] flex items-center justify-center mb-2"
+            title="WhatsApp AI Sales Agent"
+          >
+            <MessageCircle className="w-5 h-5 fill-[#111B21]" />
+          </div>
+
+          {/* Primary Navigation Icons */}
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSelectTab(item.id)}
+                title={`${item.label} — ${item.subtitle}`}
+                className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-[#E7FCE3] dark:bg-[#005C4B] border border-[#111B21] dark:border-[#00A884] text-[#111B21] dark:text-[#E9EDEF]'
+                    : 'text-[var(--wa-ink-muted)] hover:bg-[var(--wa-hover)] hover:text-[var(--wa-ink)]'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Bottom Utility Icons */}
+        <div className="flex flex-col items-center gap-2.5 w-full">
+          <button
+            type="button"
+            onClick={() => void toggleTheme()}
+            title={theme === 'dark' ? 'Switch to WhatsApp Light Mode' : 'Switch to WhatsApp Dark Mode'}
+            className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--wa-ink-muted)] hover:bg-[var(--wa-hover)] hover:text-[var(--wa-ink)] cursor-pointer transition-colors"
+          >
+            {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTermsOpen(true)}
+            title="Terms & Privacy Policy"
+            className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--wa-ink-muted)] hover:bg-[var(--wa-hover)] hover:text-[var(--wa-ink)] cursor-pointer transition-colors"
+          >
+            <ShieldCheck className="w-5 h-5" />
+          </button>
+
+          <LicenseBadge status={licStatus} onRefresh={refreshLic} compact />
+        </div>
+      </aside>
+
+      {/* Main Content Shell */}
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+        <UpdateBanner />
+
+        {/* Slim WhatsApp Top Header Strip */}
+        <header className="h-14 shrink-0 bg-[var(--wa-cream)] border-b border-[var(--wa-border)] px-6 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <h1 className="text-[18px] font-normal tracking-tight text-[var(--wa-ink)] truncate">
+              {currentNav.label}
+            </h1>
+            <span className="hidden sm:inline text-xs text-[var(--wa-ink-muted)] truncate">
+              {currentNav.subtitle}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="hidden md:flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] text-xs text-[var(--wa-ink-muted)]">
+              <span>
+                Daily Quota:{' '}
+                <strong className="font-semibold text-[var(--wa-ink)]">
+                  {dailySent}/{maxMsgs}
+                </strong>
+              </span>
+              <span className="text-[var(--wa-border-strong)]">|</span>
+              <span>
+                Sessions:{' '}
+                <strong className="font-semibold text-[var(--wa-ink)]">{maxSessions}</strong>
+              </span>
             </div>
 
-            {/* Single-row scannable Navigation Tabs */}
-            <nav
-              aria-label="Primary sections"
-              role="tablist"
-              className="flex items-center gap-1 p-1 rounded-xl bg-[#0b141a] border border-white/10 overflow-x-auto"
+            <button
+              type="button"
+              onClick={() => void toggleTheme()}
+              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              className="px-3.5 py-1.5 rounded-full wa-pill-secondary text-xs flex items-center gap-1.5 cursor-pointer"
             >
-              {navItems.map((item) => {
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    onClick={() => setActiveTab(item.id)}
-                    className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                      isActive
-                        ? 'bg-brand-gradient text-white shadow-md font-bold'
-                        : 'text-[#8696a0] hover:text-[#e9edef] hover:bg-[#202c33]/60'
-                    }`}
-                  >
-                    {item.icon}
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
-          </header>
+              {theme === 'dark' ? (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-[#00A884]" />
+                  <span>Light</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-[#54656F]" />
+                  <span>Dark</span>
+                </>
+              )}
+            </button>
 
-          {/* Tab Content Rendering */}
-          {activeTab === 'automation' ? (
-            <CsvAutomationAgent />
-          ) : activeTab === 'inbox' ? (
-            <WhatsAppAgentTab />
-          ) : activeTab === 'ai-reply' ? (
-            <AiAutoReplySettings />
-          ) : activeTab === 'groups' ? (
-            <GroupSuiteManager onImportToAutomation={() => setActiveTab('automation')} />
-          ) : (
-            <OpenWaSessionsView />
-          )}
+            <LicenseBadge status={licStatus} onRefresh={refreshLic} />
+          </div>
+        </header>
+
+        {/* Workspace Scroll Container */}
+        <main className="flex-1 overflow-y-auto p-5 md:p-7 bg-[var(--wa-cream)]">
+          <div className="max-w-7xl mx-auto">
+            {activeTab === 'automation' && <CsvAutomationAgent />}
+            {activeTab === 'inbox' && <WhatsAppAgentTab />}
+            {activeTab === 'ai-reply' && <AiAutoReplySettings />}
+            {activeTab === 'groups' && (
+              <GroupSuiteManager onImportToAutomation={() => handleSelectTab('automation')} />
+            )}
+            {activeTab === 'sessions' && <OpenWaSessionsView />}
+          </div>
         </main>
+      </div>
+
+      <TermsModal open={termsOpen} onClose={() => setTermsOpen(false)} />
+    </div>
+  );
+}
+
+export default function HomePage() {
+  return (
+    <LicenseGate>
+      {(licStatus, refreshLic) => (
+        <WorkspaceShell licStatus={licStatus} refreshLic={refreshLic} />
       )}
     </LicenseGate>
   );

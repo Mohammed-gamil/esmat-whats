@@ -83,16 +83,16 @@ export function GroupSuiteManager({ onImportToAutomation }: GroupSuiteManagerPro
         {/* Global Active Session Selector & Sub-Tab Switcher */}
         <div className="flex items-center gap-2 flex-wrap">
           {/* Active Session Picker */}
-          <div className="flex items-center gap-2 bg-[#081419] border border-white/10 px-3 py-1.5 rounded-xl">
-            <span className="text-xs text-white/50 font-mono">Session:</span>
+          <div className="flex items-center gap-2 bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] px-3.5 py-1.5 rounded-full">
+            <span className="text-xs text-[var(--wa-ink-muted)]">Session:</span>
             <select
               value={selectedSessionId}
               onChange={(e) => setSelectedSessionId(e.target.value)}
               disabled={loadingSessions}
-              className="bg-transparent text-white text-xs font-mono font-bold focus:outline-none"
+              className="bg-transparent text-[var(--wa-ink)] text-xs font-semibold focus:outline-none"
             >
               {sessions.map((s) => (
-                <option key={s.id} value={s.id} className="bg-[#081419] text-white">
+                <option key={s.id} value={s.id}>
                   {s.name} ({s.status})
                 </option>
               ))}
@@ -100,13 +100,13 @@ export function GroupSuiteManager({ onImportToAutomation }: GroupSuiteManagerPro
           </div>
 
           {/* Sub-Tab Selector Buttons */}
-          <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[#081419] border border-white/10">
+          <div className="flex items-center gap-1.5 p-1 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] flex-wrap">
             <button
               onClick={() => setActiveSubTab('extractor')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 ${
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-full transition-colors flex items-center gap-1.5 cursor-pointer ${
                 activeSubTab === 'extractor'
-                  ? 'bg-brand-gradient text-white shadow-md font-bold'
-                  : 'text-white/60 hover:text-white'
+                  ? 'bg-[#25D366] text-[#111B21] border border-[#111B21] font-semibold'
+                  : 'text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)]'
               }`}
             >
               <Users className="w-3.5 h-3.5" />
@@ -115,34 +115,34 @@ export function GroupSuiteManager({ onImportToAutomation }: GroupSuiteManagerPro
 
             <button
               onClick={() => setActiveSubTab('joiner')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 ${
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-full transition-colors flex items-center gap-1.5 cursor-pointer ${
                 activeSubTab === 'joiner'
-                  ? 'bg-brand-gradient text-white shadow-md font-bold'
-                  : 'text-white/60 hover:text-white'
+                  ? 'bg-[#25D366] text-[#111B21] border border-[#111B21] font-semibold'
+                  : 'text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)]'
               }`}
             >
               <Link className="w-3.5 h-3.5" />
-              <span>2. Auto Group Joiner</span>
+              <span>2. Auto Joiner</span>
             </button>
 
             <button
               onClick={() => setActiveSubTab('adder')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 ${
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-full transition-colors flex items-center gap-1.5 cursor-pointer ${
                 activeSubTab === 'adder'
-                  ? 'bg-brand-gradient text-white shadow-md font-bold'
-                  : 'text-white/60 hover:text-white'
+                  ? 'bg-[#25D366] text-[#111B21] border border-[#111B21] font-semibold'
+                  : 'text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)]'
               }`}
             >
               <UserPlus className="w-3.5 h-3.5" />
-              <span>3. Bulk Member Adder</span>
+              <span>3. Member Adder</span>
             </button>
 
             <button
               onClick={() => setActiveSubTab('generator')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 ${
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-full transition-colors flex items-center gap-1.5 cursor-pointer ${
                 activeSubTab === 'generator'
-                  ? 'bg-brand-gradient text-white shadow-md font-bold'
-                  : 'text-white/60 hover:text-white'
+                  ? 'bg-[#25D366] text-[#111B21] border border-[#111B21] font-semibold'
+                  : 'text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)]'
               }`}
             >
               <FolderPlus className="w-3.5 h-3.5" />
@@ -158,13 +158,13 @@ export function GroupSuiteManager({ onImportToAutomation }: GroupSuiteManagerPro
       )}
 
       {activeSubTab === 'joiner' && (
-        <div className="glass-panel rounded-2xl p-6 shadow-2xl space-y-4">
-          <div className="border-b border-white/10 pb-3">
-            <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <Link className="w-5 h-5 text-[#ff8c5a]" />
-              <span>Feature #2: Auto Group Joiner</span>
+        <div className="wa-card p-6 space-y-4">
+          <div className="border-b border-[var(--wa-border)] pb-3">
+            <h3 className="text-[18px] font-normal text-[var(--wa-ink)] flex items-center gap-2">
+              <Link className="w-4 h-4 text-[#008069]" />
+              <span>Auto Group Joiner</span>
             </h3>
-            <p className="text-xs text-white/50">
+            <p className="text-xs text-[var(--wa-ink-muted)] mt-0.5">
               Join multiple WhatsApp groups sequentially with randomized safety pacing from a list of invite codes or links.
             </p>
           </div>
@@ -173,14 +173,14 @@ export function GroupSuiteManager({ onImportToAutomation }: GroupSuiteManagerPro
       )}
 
       {activeSubTab === 'adder' && (
-        <div className="glass-panel rounded-2xl p-6 shadow-2xl space-y-4">
-          <div className="border-b border-white/10 pb-3">
-            <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <UserPlus className="w-5 h-5 text-emerald-400" />
-              <span>Feature #3: Bulk Member Adder</span>
+        <div className="wa-card p-6 space-y-4">
+          <div className="border-b border-[var(--wa-border)] pb-3">
+            <h3 className="text-[18px] font-normal text-[var(--wa-ink)] flex items-center gap-2">
+              <UserPlus className="w-4 h-4 text-[#008069]" />
+              <span>Bulk Member Adder</span>
             </h3>
-            <p className="text-xs text-white/50">
-              Add participants from CSV/XLSX to an existing WhatsApp group in paced chunks with detailed failure reason reporting.
+            <p className="text-xs text-[var(--wa-ink-muted)] mt-0.5">
+              Add participants from CSV/XLSX to an existing WhatsApp group in paced chunks with detailed failure reporting.
             </p>
           </div>
           <BulkMemberAdder sessions={sessions} selectedSessionId={selectedSessionId} />
@@ -188,13 +188,13 @@ export function GroupSuiteManager({ onImportToAutomation }: GroupSuiteManagerPro
       )}
 
       {activeSubTab === 'generator' && (
-        <div className="glass-panel rounded-2xl p-6 shadow-2xl space-y-4">
-          <div className="border-b border-white/10 pb-3">
-            <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <FolderPlus className="w-5 h-5 text-cyan-400" />
-              <span>Feature #4: Bulk Group Generator</span>
+        <div className="wa-card p-6 space-y-4">
+          <div className="border-b border-[var(--wa-border)] pb-3">
+            <h3 className="text-[18px] font-normal text-[var(--wa-ink)] flex items-center gap-2">
+              <FolderPlus className="w-4 h-4 text-[#008069]" />
+              <span>Bulk Group Generator</span>
             </h3>
-            <p className="text-xs text-white/50">
+            <p className="text-xs text-[var(--wa-ink-muted)] mt-0.5">
               Create a new WhatsApp group, populate members in paced chunks, set description, and fetch instant invite link.
             </p>
           </div>

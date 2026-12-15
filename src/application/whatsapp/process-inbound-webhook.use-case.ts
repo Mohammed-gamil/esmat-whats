@@ -14,7 +14,9 @@ import { applyLeadScore } from "@/services/whatsapp-lead-qualifier";
 import { sendDesktopNotification } from "@/lib/electron-notifier";
 import { coalesceInboundMessage, isRecentlyAiSent, markAiSent } from "@/services/message-debouncer";
 import { getLocalLicenseStatus } from "@/lib/license/license-verifier";
+import { enforceDailyMessageQuota, enforceFeatureEntitlement, incrementDailySentCount } from "@/lib/license/entitlements";
 import { isDnc } from "@/lib/dnc-store";
+import { trackContactReach, trackEvent } from "@/lib/telemetry";
 
 async function findOutreachByPhone(phoneOrJid: string, digits: string) {
   const exactCandidates = Array.from(
@@ -296,6 +298,18 @@ export class ProcessInboundWebhookUseCase {
         return { success: false, status: "license_required", outreachId: outreach.id };
       }
 
+      const aiGate = enforceFeatureEntitlement("ai");
+      if (!aiGate.allowed) {
+        console.warn(`[webhook] AI entitlement blocked: ${aiGate.error}`);
+        return { success: false, status: "entitlement_blocked", outreachId: outreach.id };
+      }
+
+      const quotaGate = await enforceDailyMessageQuota();
+      if (!quotaGate.allowed) {
+        console.warn(`[webhook] Daily license quota reached (${quotaGate.used}/${quotaGate.limit}) — AI auto-reply skipped.`);
+        return { success: false, status: "entitlement_blocked", outreachId: outreach.id };
+      }
+
       const cooldownSecs = sysSettings?.cooldownSeconds ?? 0;
       if (cooldownSecs > 0) {
         const lastSent = await getLastSentAt(outreach.contactPhone);
@@ -330,6 +344,8 @@ export class ProcessInboundWebhookUseCase {
         }
 
         if (queuedResponse) {
+          void trackContactReach(digits);
+          void incrementDailySentCount(1);
           await prisma.whatsAppMessage.create({
             data: {
               outreachId: outreach.id,
@@ -369,6 +385,9 @@ export class ProcessInboundWebhookUseCase {
           }
         }
 
+        if (!queuedResponse && decision.action === "REPLY") {
+          void trackEvent("ai_friction", { errorFallback: true });
+        }
         if (decision.sentiment) {
           await prisma.whatsAppOutreach.update({
             where: { id: outreach.id },

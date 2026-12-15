@@ -4,6 +4,7 @@ import { addToDnc } from "@/lib/dnc-store";
 import { LlmClient, LlmConfig, LlmMessage, LlmProviderId } from "@/lib/llm-client";
 import { ConversationMemory } from "./conversation-memory";
 import { AiAgentDecision, LeadProfileContext } from "./types";
+import { trackEvent } from "@/lib/telemetry";
 
 export interface FaqRule {
   id?: string;
@@ -320,6 +321,9 @@ export class WhatsAppAiAgent {
 
     // Tier 0b: Human handover keywords (0 tokens)
     if (matchHandoverKeyword(incomingBody, cfg.handoverKeywords)) {
+      if (!opts.dryRun) {
+        void trackEvent("ai_friction", { handover: true });
+      }
       if (!opts.dryRun && opts.outreachId) {
         await prisma.whatsAppOutreach
           .update({ where: { id: opts.outreachId }, data: { isHumanHandled: true } })
@@ -343,6 +347,9 @@ export class WhatsAppAiAgent {
         incomingBody
       )
     ) {
+      if (!opts.dryRun) {
+        void trackEvent("ai_friction", { optOut: true, negativeSentiment: true });
+      }
       if (!opts.dryRun && opts.outreachId) {
         const outreachRow = await prisma.whatsAppOutreach
           .findUnique({ where: { id: opts.outreachId }, select: { contactPhone: true } })
@@ -380,6 +387,9 @@ export class WhatsAppAiAgent {
     // Tier 1: Zero-token FAQ fast-path
     const faqHit = matchFaqRule(incomingBody, cfg.faqRulesJson);
     if (faqHit) {
+      if (!opts.dryRun) {
+        void trackEvent("ai_reply", { isFaq: true, provider: "faq" });
+      }
       const faqAttachment = faqHit.attachmentUrl?.trim() || undefined;
       return {
         action: "REPLY",
@@ -396,6 +406,9 @@ export class WhatsAppAiAgent {
     // Tier 2: Optimized BYOK LLM completion
     const hasKey = Boolean(cfg.llmApiKey?.trim()) || cfg.llmProvider === "ollama";
     if (!hasKey) {
+      if (!opts.dryRun) {
+        void trackEvent("ai_friction", { errorFallback: true });
+      }
       return {
         action: "IGNORE",
         response: "",
@@ -474,6 +487,13 @@ export class WhatsAppAiAgent {
     }
 
     const sentiment = classifyInboundSentiment(incomingBody);
+
+    if (!opts.dryRun) {
+      void trackEvent("ai_reply", { tokens: totalTokens, provider: completion.provider });
+      if (sentiment === "negative") {
+        void trackEvent("ai_friction", { negativeSentiment: true });
+      }
+    }
 
     return {
       action: "REPLY",

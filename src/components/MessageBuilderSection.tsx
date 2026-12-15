@@ -190,32 +190,32 @@ export function MessageBuilderSection({
       'Upload CSV data to view live recipient preview.';
 
   return (
-    <div className="glass-panel rounded-2xl p-6 shadow-2xl space-y-6">
+    <div className="wa-card p-6 md:p-7 space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#06b6d4]/15 border border-[#06b6d4]/35 flex items-center justify-center text-[#06b6d4] font-bold shadow-inner">
-            <MessageSquare className="w-5 h-5" />
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--wa-border)] pb-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-8 h-8 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] flex items-center justify-center text-sm font-semibold text-[var(--wa-ink)] shrink-0">
+            3
           </div>
           <div>
-            <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              <span>Step 3: Message Builder & Variations</span>
-              <span className="px-2 py-0.5 rounded-full bg-[#06b6d4]/15 text-[#06b6d4] text-xs border border-[#06b6d4]/30 font-mono font-semibold">
-                {variations.length} Variation(s) Configured
+            <h2 className="text-[20px] font-normal text-[var(--wa-ink)] flex items-center gap-2.5 flex-wrap">
+              <span>Message builder &amp; variations</span>
+              <span className="px-3 py-0.5 rounded-full bg-[#E7FCE3] text-[#111B21] border border-[#111B21]/30 text-xs font-medium">
+                {variations.length} variation(s)
               </span>
             </h2>
-            <p className="text-xs text-white/50">
-              Compose multiple message variations. Dynamic variables like &#123;&#123;name&#125;&#125; will be auto-interpolated per recipient.
+            <p className="text-xs text-[var(--wa-ink-muted)] mt-0.5">
+              Compose message variations with dynamic variables like &#123;&#123;name&#125;&#125; and spintax.
             </p>
           </div>
         </div>
 
         <button
           onClick={handleAddVariation}
-          className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-brand-gradient hover:opacity-90 text-white transition-all flex items-center gap-1.5 shadow-md font-bold"
+          className="px-5 py-2 text-xs wa-pill-primary flex items-center gap-1.5 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          <span>Add Variation</span>
+          <span>Add variation</span>
         </button>
       </div>
 
@@ -223,50 +223,50 @@ export function MessageBuilderSection({
       {csvHeaders.length > 0 && (
         <div className="min-h-[44px] flex items-center">
           {!validation.isValid ? (
-            <div className="w-full p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 space-y-1">
-              <div className="flex items-center gap-2 font-semibold text-xs text-amber-200">
-                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-                <span>Unmapped Dynamic Variables Detected:</span>
+            <div className="w-full p-4 rounded-2xl wa-alert-warn space-y-1">
+              <div className="flex items-center gap-2 font-semibold text-xs">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>Unmapped dynamic variables detected:</span>
               </div>
-              <p className="text-xs text-amber-300/90 pl-6">
-                The following variable tag(s) are used in your message variations but do NOT exist in the CSV headers:{' '}
+              <p className="text-xs pl-6">
+                Missing from CSV headers:{' '}
                 {validation.missingVariables.map((v) => (
-                  <span key={v} className="font-mono bg-amber-500/20 px-1.5 py-0.5 rounded text-amber-200 font-bold mx-1">
+                  <span key={v} className="font-mono bg-white/60 dark:bg-black/30 px-1.5 py-0.5 rounded font-semibold mx-1">
                     &#123;&#123;{v}&#125;&#125;
                   </span>
                 ))}
               </p>
             </div>
           ) : validation.usedVariables.length > 0 ? (
-            <div className="w-full p-3 rounded-xl bg-[#10b981]/15 border border-[#10b981]/30 text-[#10b981] flex items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-[#10b981] shrink-0" />
+            <div className="w-full p-3.5 rounded-2xl wa-alert-mint flex items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 font-medium">
+                <CheckCircle2 className="w-4 h-4 text-[#008069] dark:text-[#25D366] shrink-0" />
                 <span>
-                  All dynamic variables match CSV column headers cleanly! ({validation.validVariables.length} mapped variable tags)
+                  All dynamic variables match CSV headers ({validation.validVariables.length} mapped tags).
                 </span>
               </div>
             </div>
           ) : (
-            <div className="w-full p-3 rounded-xl bg-[#0b141a] border border-white/10 text-white/50 flex items-center gap-2 text-xs">
-              <Info className="w-4 h-4 text-white/40 shrink-0" />
-              <span>Use double curly braces like &#123;&#123;name&#125;&#125; to insert dynamic recipient variables.</span>
+            <div className="w-full p-3.5 rounded-2xl wa-card-soft text-[var(--wa-ink-muted)] flex items-center gap-2 text-xs">
+              <Info className="w-4 h-4 shrink-0" />
+              <span>Use double curly braces like &#123;&#123;name&#125;&#125; to personalize each message.</span>
             </div>
           )}
         </div>
       )}
 
       {/* Variation Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 border-b border-white/10 scrollbar-thin">
+      <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-[var(--wa-border)] scrollbar-thin">
         {variations.map((varObj, idx) => {
           const isActive = idx === activeVariationIndex;
           return (
             <div
               key={varObj.id}
               onClick={() => setActiveVariationIndex(idx)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer border transition-all flex items-center gap-2 whitespace-nowrap ${
+              className={`px-4 py-2 rounded-full text-xs font-medium cursor-pointer border transition-colors flex items-center gap-2 whitespace-nowrap ${
                 isActive
-                  ? 'bg-brand-gradient text-white border-[#25D366]/50 shadow-md scale-[1.02]'
-                  : 'bg-[#0b141a] text-white/60 border-white/10 hover:text-white hover:border-white/20'
+                  ? 'bg-[#25D366] text-[#111B21] border-[#111B21] font-semibold'
+                  : 'bg-[var(--wa-panel)] text-[var(--wa-ink-muted)] border-[var(--wa-border-strong)] hover:text-[var(--wa-ink)] hover:border-[var(--wa-border-ink)]'
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
@@ -274,7 +274,7 @@ export function MessageBuilderSection({
               {variations.length > 1 && (
                 <button
                   onClick={(e) => handleDeleteVariation(idx, e)}
-                  className="p-0.5 rounded hover:bg-rose-500/30 text-white/50 hover:text-white transition-colors"
+                  className="p-0.5 rounded-full hover:bg-black/10 transition-colors cursor-pointer"
                   title="Remove variation"
                 >
                   <Trash2 className="w-3 h-3" />
@@ -290,10 +290,10 @@ export function MessageBuilderSection({
         {/* Left Column: Textarea & Variable Inserter */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-              <span>Compose Message Content ({currentVariation?.title}):</span>
+            <label className="text-xs font-semibold text-[var(--wa-ink)]">
+              Message content ({currentVariation?.title})
             </label>
-            <span className="text-[11px] text-white/50 font-mono">
+            <span className="text-[11px] text-[var(--wa-ink-muted)] font-mono">
               {currentVariation?.content.length || 0} characters
             </span>
           </div>
@@ -303,16 +303,16 @@ export function MessageBuilderSection({
             value={currentVariation?.content || ''}
             onChange={(e) => handleTextareaChange(e.target.value)}
             rows={7}
-            placeholder="Type your message here... Use {{name}}, {{result}}, {{phone}} to insert dynamic variables."
-            className="w-full bg-[#0b141a] border border-white/10 rounded-xl p-4 text-xs font-sans text-white placeholder-white/30 focus:outline-none focus:border-[#00a884] leading-relaxed shadow-inner resize-none"
+            placeholder="Type your WhatsApp message here... Use {{name}}, {{result}}, {{phone}} to insert dynamic variables."
+            className="w-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] rounded-2xl p-4 text-xs font-sans text-[var(--wa-ink)] placeholder:text-[var(--wa-ink-muted)] focus:outline-none focus:border-[#008069] leading-relaxed resize-none"
           />
 
           {/* Quick Insert Variable Pills */}
           {csvHeaders.length > 0 ? (
             <div className="space-y-1.5 pt-1">
-              <span className="text-[11px] text-white/60 font-medium flex items-center gap-1">
-                <Hash className="w-3 h-3 text-[#25D366]" />
-                Click to insert dynamic variable tag into message:
+              <span className="text-xs text-[var(--wa-ink-muted)] font-medium flex items-center gap-1">
+                <Hash className="w-3 h-3 text-[#008069]" />
+                Insert variable:
               </span>
               <div className="flex flex-wrap gap-1.5">
                 {csvHeaders.map((header) => (
@@ -320,7 +320,7 @@ export function MessageBuilderSection({
                     key={header}
                     type="button"
                     onClick={() => insertVariableAtCursor(header)}
-                    className="px-2.5 py-1 rounded-lg bg-[#00a884]/15 hover:bg-[#00a884]/25 border border-[#00a884]/35 text-[#25D366] text-xs font-mono transition-all hover:scale-105"
+                    className="px-3 py-1 rounded-full bg-[#E7FCE3] hover:bg-[#D9FDD3] border border-[#111B21]/25 text-[#111B21] dark:bg-[#005C4B] dark:text-[#E9EDEF] text-xs font-mono transition-colors cursor-pointer"
                   >
                     + &#123;&#123;{header}&#125;&#125;
                   </button>
@@ -328,22 +328,22 @@ export function MessageBuilderSection({
               </div>
             </div>
           ) : (
-            <div className="p-3 rounded-xl bg-[#0b141a] border border-white/10 text-[11px] text-white/50 flex items-center gap-2">
-              <Info className="w-4 h-4 text-white/40 shrink-0" />
+            <div className="p-3 rounded-xl wa-card-soft text-xs text-[var(--wa-ink-muted)] flex items-center gap-2">
+              <Info className="w-4 h-4 shrink-0" />
               <span>Upload a CSV file in Step 1 to auto-detect variable tags like &#123;&#123;name&#125;&#125;.</span>
             </div>
           )}
 
           {/* Quick Insert Spintax Anti-Ban Helper */}
-          <div className="space-y-1.5 pt-1 border-t border-white/5">
+          <div className="space-y-1.5 pt-2 border-t border-[var(--wa-border)]">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[11px] text-white/60 font-medium flex items-center gap-1.5">
-                <Sparkles className="w-3 h-3 text-purple-400" />
-                <span>Spintax Anti-Ban Helper (randomly picks one option per recipient):</span>
+              <span className="text-xs text-[var(--wa-ink-muted)] font-medium flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#008069]" />
+                <span>Spintax helper (randomizes wording per recipient):</span>
               </span>
               {spintaxBlocks.length > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-500/35 text-purple-300 text-[10px] font-mono font-semibold">
-                  {spintaxBlocks.length} Spintax Block(s) • {spintaxVariantCount} Unique Variants
+                <span className="px-2.5 py-0.5 rounded-full bg-[#E7FCE3] border border-[#111B21]/25 text-[#111B21] text-[10px] font-medium">
+                  {spintaxBlocks.length} block(s) • {spintaxVariantCount} variants
                 </span>
               )}
             </div>
@@ -353,7 +353,7 @@ export function MessageBuilderSection({
                   key={preset.label}
                   type="button"
                   onClick={() => insertSnippetAtCursor(preset.snippet)}
-                  className="px-2.5 py-1 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/35 text-purple-300 text-xs font-mono transition-all hover:scale-105 cursor-pointer"
+                  className="px-3 py-1 rounded-full wa-pill-secondary text-xs font-mono cursor-pointer"
                   title={`Insert ${preset.snippet}`}
                 >
                   + {preset.snippet}
@@ -362,31 +362,31 @@ export function MessageBuilderSection({
               <button
                 type="button"
                 onClick={() => insertSnippetAtCursor('{Option 1|Option 2}')}
-                className="px-2.5 py-1 rounded-lg bg-[#0b141a] hover:bg-white/10 border border-white/15 text-white/70 hover:text-white text-xs font-mono transition-all cursor-pointer"
+                className="px-3 py-1 rounded-full wa-pill-secondary text-xs font-mono cursor-pointer"
               >
-                + Custom &#123;A|B&#125;
+                + &#123;A|B&#125;
               </button>
             </div>
           </div>
 
           {/* Image Attachment (per variation) */}
-          <div className="space-y-2 pt-2 border-t border-white/10">
-            <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-              <ImagePlus className="w-3.5 h-3.5 text-[#06b6d4]" />
-              <span>Attach Image to This Variation (optional):</span>
+          <div className="space-y-2 pt-2 border-t border-[var(--wa-border)]">
+            <label className="text-xs font-semibold text-[var(--wa-ink)] flex items-center gap-1.5">
+              <ImagePlus className="w-3.5 h-3.5 text-[#008069]" />
+              <span>Attach image to this variation (optional)</span>
             </label>
             <div className="flex items-center gap-2">
               <input
                 type="text"
                 value={currentVariation?.imageUrl || ''}
                 onChange={(e) => handleImageUrlChange(e.target.value)}
-                placeholder="Paste image URL (https://...) — supports {{variables}} too"
-                className="flex-1 bg-[#0b141a] border border-white/10 rounded-lg px-3 py-2 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#06b6d4] transition-colors"
+                placeholder="Paste image URL (https://...) — supports {{variables}}"
+                className="flex-1 bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] rounded-xl px-3.5 py-2 text-xs text-[var(--wa-ink)] placeholder:text-[var(--wa-ink-muted)] focus:outline-none focus:border-[#008069] transition-colors"
               />
               {currentVariation?.imageUrl && (
                 <button
                   onClick={clearImageUrl}
-                  className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-400 transition-colors"
+                  className="p-2 rounded-full wa-alert-error cursor-pointer"
                   title="Remove image"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -394,8 +394,8 @@ export function MessageBuilderSection({
               )}
             </div>
             {currentVariation?.imageUrl && (
-              <div className="flex items-start gap-3 p-2.5 rounded-lg bg-[#06b6d4]/10 border border-[#06b6d4]/25">
-                <div className="w-16 h-16 rounded-lg overflow-hidden bg-[#0b141a] border border-white/10 shrink-0 flex items-center justify-center">
+              <div className="flex items-start gap-3 p-3 rounded-xl wa-card-soft">
+                <div className="w-14 h-14 rounded-lg overflow-hidden bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] shrink-0 flex items-center justify-center">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={currentVariation.imageUrl}
@@ -406,13 +406,13 @@ export function MessageBuilderSection({
                     }}
                   />
                 </div>
-                <div className="text-[11px] text-[#06b6d4] space-y-0.5">
-                  <p className="font-semibold">Image will be sent with this variation</p>
-                  <p className="text-white/40 font-mono text-[10px] break-all max-w-[200px] truncate">
+                <div className="text-[11px] text-[var(--wa-ink)] space-y-0.5 min-w-0">
+                  <p className="font-semibold">Image attached to this variation</p>
+                  <p className="text-[var(--wa-ink-muted)] font-mono text-[10px] truncate max-w-[220px]">
                     {currentVariation.imageUrl}
                   </p>
-                  <p className="text-white/30 text-[10px]">
-                    Each variation can have a different image. The message text is sent as the image caption.
+                  <p className="text-[var(--wa-ink-muted)] text-[10px]">
+                    Message text is sent as the image caption.
                   </p>
                 </div>
               </div>
@@ -420,84 +420,86 @@ export function MessageBuilderSection({
           </div>
         </div>
 
-        {/* Right Column: Live Recipient Message Preview */}
-        <div className="space-y-3 bg-[#0b141a] p-4 rounded-xl border border-white/10 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-3 gap-2 flex-wrap">
-              <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                <Eye className="w-4 h-4 text-[#06b6d4]" />
-                <span>Live Recipient Message Preview</span>
-                {spintaxBlocks.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setSpinSeed((s) => s + 1)}
-                    className="px-2 py-0.5 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/35 text-purple-200 text-[10px] font-mono flex items-center gap-1 transition-colors cursor-pointer"
-                    title="Preview a different random Spintax combination"
-                  >
-                    <Shuffle className="w-3 h-3" />
-                    <span>Spin Preview</span>
-                  </button>
-                )}
-              </div>
-
-              {rows.length > 0 && (
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-mono text-white/50">
-                    Row {previewRowIndex + 1} of {rows.length}
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => setPreviewRowIndex((prev) => Math.max(0, prev - 1))}
-                      disabled={previewRowIndex === 0}
-                      className="p-1 rounded bg-[#111b21] hover:bg-white/10 disabled:opacity-30 text-white"
-                    >
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() =>
-                        setPreviewRowIndex((prev) => Math.min(rows.length - 1, prev + 1))
-                      }
-                      disabled={previewRowIndex >= rows.length - 1}
-                      className="p-1 rounded bg-[#111b21] hover:bg-white/10 disabled:opacity-30 text-white"
-                    >
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
+        {/* Right Column: Authentic WhatsApp Bubble Preview */}
+        <div className="rounded-2xl border border-[var(--wa-border-ink)] overflow-hidden flex flex-col justify-between bg-[var(--wa-panel)]">
+          <div className="px-4 py-3 bg-[var(--wa-panel-alt)] border-b border-[var(--wa-border)] flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--wa-ink)]">
+              <Eye className="w-4 h-4 text-[#008069]" />
+              <span>WhatsApp live preview</span>
+              {spintaxBlocks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSpinSeed((s) => s + 1)}
+                  className="px-2.5 py-0.5 rounded-full bg-[#E7FCE3] text-[#111B21] border border-[#111B21]/30 text-[10px] font-medium flex items-center gap-1 cursor-pointer"
+                  title="Preview a different random Spintax combination"
+                >
+                  <Shuffle className="w-3 h-3" />
+                  <span>Spin</span>
+                </button>
               )}
             </div>
 
-            {/* Recipient Details Badge */}
-            {currentPreviewRow && (
-              <div className="mb-3 p-2.5 rounded-lg bg-[#111b21] border border-white/10 text-xs font-mono flex items-center justify-between text-slate-200">
-                <span className="text-white/50">Target Recipient:</span>
-                <span className="text-[#10b981] font-bold">
-                  {currentPreviewRow[parseResult?.recipientColumn || 'phone'] ||
-                    currentPreviewRow.name ||
-                    currentPreviewRow.__id}
+            {rows.length > 0 && (
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-[var(--wa-ink-muted)]">
+                  Row {previewRowIndex + 1} / {rows.length}
                 </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => setPreviewRowIndex((prev) => Math.max(0, prev - 1))}
+                    disabled={previewRowIndex === 0}
+                    className="p-1 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] disabled:opacity-30 text-[var(--wa-ink)] cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() =>
+                      setPreviewRowIndex((prev) => Math.min(rows.length - 1, prev + 1))
+                    }
+                    disabled={previewRowIndex >= rows.length - 1}
+                    className="p-1 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] disabled:opacity-30 text-[var(--wa-ink)] cursor-pointer"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             )}
+          </div>
 
-            {/* Simulated Chat Bubble */}
-            <div className="relative p-4 rounded-2xl bg-[#10b981]/10 border border-[#10b981]/30 text-slate-100 text-xs leading-relaxed space-y-2 shadow-lg h-[200px] overflow-y-auto scrollbar-thin">
-              <div className="flex items-center justify-between text-[10px] text-[#10b981] font-mono border-b border-[#10b981]/20 pb-1.5">
-                <span className="font-semibold">{currentVariation?.title}</span>
-                <span>{currentVariation?.imageUrl ? '📷 Image + Text' : 'Rendered Message'}</span>
-              </div>
+          {/* Target Recipient Strip */}
+          {currentPreviewRow && (
+            <div className="px-4 py-2 bg-[var(--wa-panel)] border-b border-[var(--wa-border)] text-xs flex items-center justify-between">
+              <span className="text-[var(--wa-ink-muted)]">To:</span>
+              <span className="font-mono font-semibold text-[#008069] dark:text-[#25D366]">
+                {currentPreviewRow[parseResult?.recipientColumn || 'phone'] ||
+                  currentPreviewRow.name ||
+                  currentPreviewRow.__id}
+              </span>
+            </div>
+          )}
+
+          {/* Authentic WhatsApp Chat Wallpaper & Bubble */}
+          <div className="flex-1 p-5 wa-chat-bg flex flex-col justify-end min-h-[240px]">
+            <div className="ml-auto max-w-[88%] px-3.5 py-2.5 rounded-xl rounded-tr-none bg-[var(--wa-bubble-out)] text-[var(--wa-ink)] shadow-sm space-y-1.5 border border-black/5">
               {currentVariation?.imageUrl && (
-                <div className="flex items-center gap-2 py-1.5 px-2 rounded-lg bg-[#06b6d4]/10 border border-[#06b6d4]/20 text-[10px] text-[#06b6d4]">
-                  <ImagePlus className="w-3.5 h-3.5 shrink-0" />
-                  <span className="font-mono truncate">Image attached — sent with caption below</span>
+                <div className="flex items-center gap-1.5 py-1 px-2 rounded-lg bg-black/5 text-[11px] font-medium">
+                  <ImagePlus className="w-3.5 h-3.5 shrink-0 text-[#008069]" />
+                  <span>Image attachment</span>
                 </div>
               )}
-              <p className="whitespace-pre-wrap font-sans">{renderedPreviewText}</p>
+              <p className="whitespace-pre-wrap text-[13px] leading-relaxed">
+                {renderedPreviewText}
+              </p>
+              <div className="flex items-center justify-end gap-1 text-[10px] text-[var(--wa-ink-muted)]">
+                <span>{currentVariation?.title}</span>
+                <span>✓✓</span>
+              </div>
             </div>
           </div>
 
-          <p className="text-[11px] text-white/40 italic mt-3">
-            Note: During execution, each recipient receives exactly 1 randomly selected variation from your configured list.
-          </p>
+          <div className="px-4 py-2.5 bg-[var(--wa-panel-alt)] border-t border-[var(--wa-border)] text-[11px] text-[var(--wa-ink-muted)]">
+            Each recipient receives 1 randomly selected variation from your configured list.
+          </div>
         </div>
       </div>
     </div>

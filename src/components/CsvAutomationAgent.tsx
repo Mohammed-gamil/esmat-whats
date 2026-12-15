@@ -390,11 +390,11 @@ export function CsvAutomationAgent() {
   };
 
   return (
-    <div className="space-y-5 max-w-7xl mx-auto pb-12">
-      {/* Quick-Jump Workflow Stepper */}
+    <div className="space-y-5 max-w-6xl mx-auto pb-12">
+      {/* Authentic WhatsApp Numbered Stepper */}
       <nav
         aria-label="Campaign setup steps"
-        className="glass-panel rounded-xl px-3 py-2 flex items-center gap-1.5 overflow-x-auto"
+        className="wa-card px-5 py-3.5 flex items-center gap-2 overflow-x-auto"
       >
         {[
           { id: 'step-csv-upload', num: '1', label: 'Contacts' },
@@ -407,27 +407,25 @@ export function CsvAutomationAgent() {
             <button
               type="button"
               onClick={() => scrollToStep(step.id)}
-              className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#e9edef] hover:bg-[#202c33] transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className="px-2.5 py-1.5 rounded-full text-xs font-medium text-[var(--wa-ink)] hover:bg-[var(--wa-panel-alt)] transition-colors flex items-center gap-2 whitespace-nowrap cursor-pointer"
             >
-              <span className="w-5 h-5 rounded-full bg-[#00a884]/20 border border-[#00a884]/40 text-[#25D366] text-[11px] font-bold flex items-center justify-center">
+              <span className="w-6 h-6 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-ink)] text-[var(--wa-ink)] text-[11px] font-semibold flex items-center justify-center">
                 {step.num}
               </span>
               <span>{step.label}</span>
             </button>
             {idx < arr.length - 1 && (
-              <span className="text-[#8696a0]/40 text-xs select-none" aria-hidden="true">
-                /
-              </span>
+              <span className="w-4 h-[1px] bg-[var(--wa-border-strong)] shrink-0" aria-hidden="true" />
             )}
           </React.Fragment>
         ))}
-        <div className="ml-auto flex items-center gap-1.5 pl-2 shrink-0 text-[11px]">
+        <div className="ml-auto flex items-center gap-2 pl-3 shrink-0 text-xs">
           <span
             className={`w-2 h-2 rounded-full ${
-              connectedSessionsCount > 0 ? 'bg-[#25D366]' : 'bg-amber-400'
+              connectedSessionsCount > 0 ? 'bg-[#25D366]' : 'bg-[#D97706]'
             }`}
           />
-          <span className="text-[#8696a0] font-mono">
+          <span className="text-[var(--wa-ink-muted)] font-medium">
             {connectedSessionsCount > 0
               ? `${connectedSessionsCount} session ready`
               : 'No active session'}
@@ -435,65 +433,53 @@ export function CsvAutomationAgent() {
         </div>
       </nav>
 
-      {/* Top Banner Stats Metric Cards using WhatsApp tokens */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-        {/* Card 1: Recipients */}
-        <div className="p-4 rounded-2xl glass-panel flex items-center justify-between">
+      {/* Unified 4-Column Summary Card */}
+      <div className="wa-card overflow-hidden grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--wa-border)]">
+        <div className="p-5 flex items-center justify-between">
           <div>
-            <span className="text-[11px] text-[#8696a0] font-mono uppercase tracking-wider block">
-              Recipients
-            </span>
-            <span className="text-xl font-bold font-mono text-[#e9edef] mt-0.5 block">
+            <span className="text-xs text-[var(--wa-ink-muted)] block">Recipients</span>
+            <span className="text-2xl font-normal text-[var(--wa-ink)] mt-1 block">
               {activeRecipientsCount}
             </span>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-[#00a884]/15 border border-[#00a884]/35 flex items-center justify-center text-[#25D366]">
-            <Users className="w-5 h-5" />
+          <div className="w-9 h-9 rounded-full bg-[#E7FCE3] dark:bg-[#005C4B] border border-[var(--wa-border-ink)] flex items-center justify-center text-[#008069] dark:text-[#25D366]">
+            <Users className="w-4 h-4" />
           </div>
         </div>
 
-        {/* Card 2: Mapped Variables */}
-        <div className="p-4 rounded-2xl glass-panel flex items-center justify-between">
+        <div className="p-5 flex items-center justify-between">
           <div>
-            <span className="text-[11px] text-[#8696a0] font-mono uppercase tracking-wider block">
-              Variables
-            </span>
-            <span className="text-xl font-bold font-mono text-[#25D366] mt-0.5 block">
-              {detectedHeadersCount} Tags
+            <span className="text-xs text-[var(--wa-ink-muted)] block">Variables</span>
+            <span className="text-2xl font-normal text-[var(--wa-ink)] mt-1 block">
+              {detectedHeadersCount}
             </span>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-[#00a884]/15 border border-[#00a884]/35 flex items-center justify-center text-[#25D366]">
-            <Code2 className="w-5 h-5" />
+          <div className="w-9 h-9 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] flex items-center justify-center text-[var(--wa-ink)]">
+            <Code2 className="w-4 h-4" />
           </div>
         </div>
 
-        {/* Card 3: Variations */}
-        <div className="p-4 rounded-2xl glass-panel flex items-center justify-between">
+        <div className="p-5 flex items-center justify-between">
           <div>
-            <span className="text-[11px] text-[#8696a0] font-mono uppercase tracking-wider block">
-              Variations
-            </span>
-            <span className="text-xl font-bold font-mono text-[#06b6d4] mt-0.5 block">
-              {variations.length} Variant(s)
+            <span className="text-xs text-[var(--wa-ink-muted)] block">Variations</span>
+            <span className="text-2xl font-normal text-[var(--wa-ink)] mt-1 block">
+              {variations.length}
             </span>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-[#06b6d4]/15 border border-[#06b6d4]/30 flex items-center justify-center text-[#06b6d4]">
-            <Layers className="w-5 h-5" />
+          <div className="w-9 h-9 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] flex items-center justify-center text-[var(--wa-ink)]">
+            <Layers className="w-4 h-4" />
           </div>
         </div>
 
-        {/* Card 4: Delay Setting */}
-        <div className="p-4 rounded-2xl glass-panel flex items-center justify-between">
+        <div className="p-5 flex items-center justify-between">
           <div>
-            <span className="text-[11px] text-[#8696a0] font-mono uppercase tracking-wider block">
-              Pacing Delay
-            </span>
-            <span className="text-xl font-bold font-mono text-[#e9edef] mt-0.5 block">
+            <span className="text-xs text-[var(--wa-ink-muted)] block">Pacing delay</span>
+            <span className="text-2xl font-normal text-[var(--wa-ink)] mt-1 block">
               {formatCompactDelay(delaySettings)}
             </span>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-[#00a884]/15 border border-[#00a884]/35 flex items-center justify-center text-[#25D366]">
-            <Clock className="w-5 h-5" />
+          <div className="w-9 h-9 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] flex items-center justify-center text-[var(--wa-ink)]">
+            <Clock className="w-4 h-4" />
           </div>
         </div>
       </div>
@@ -510,22 +496,22 @@ export function CsvAutomationAgent() {
         {countryDetection && (countryDetection.isMixed || countryDetection.scientificNotationCount > 0) && (
           <div className="space-y-2">
             {countryDetection.isMixed && (
-              <div className="p-3 rounded-xl bg-[#06b6d4]/10 border border-[#06b6d4]/30 text-cyan-200 text-xs flex items-center gap-2">
-                <span className="font-bold">🌍 Multi-Country List Detected:</span>
-                <span className="font-mono">
+              <div className="p-3.5 rounded-2xl wa-alert-mint text-xs flex items-center gap-2 flex-wrap">
+                <span className="font-semibold">Multi-country list detected:</span>
+                <span className="font-mono font-semibold">
                   {countryDetection.detectedCodes.map((c) => `+${c}`).join(', ')}
                 </span>
-                <span className="text-white/70">
-                  — Country Code automatically switched to <strong>Auto-Detect (All World Keys)</strong>.
+                <span>
+                  — Switched to <strong>Auto-Detect (All World Keys)</strong>.
                 </span>
               </div>
             )}
             {countryDetection.scientificNotationCount > 0 && (
-              <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-200 text-xs flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <div className="p-3.5 rounded-2xl wa-alert-warn text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>
                   Found <strong>{countryDetection.scientificNotationCount}</strong> phone number(s) in Excel scientific notation (e.g.{' '}
-                  <code className="font-mono">9.66598E+11</code>). Those digits were truncated by Excel when saved as CSV — upload the original{' '}
+                  <code className="font-mono">9.66598E+11</code>). Upload the original{' '}
                   <code className="font-mono">.xlsx</code> file or format the column as Text before exporting.
                 </span>
               </div>
