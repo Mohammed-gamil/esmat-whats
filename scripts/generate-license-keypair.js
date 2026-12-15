@@ -37,6 +37,8 @@ function main() {
     'utf8'
   );
 
+  const masterKeyHash = process.env.MASTER_LICENSE_KEY_HASH || '';
+
   // Electron CommonJS public key module
   const electronLicenseDir = path.join(ROOT, 'electron', 'license');
   fs.mkdirSync(electronLicenseDir, { recursive: true });
@@ -47,14 +49,15 @@ function main() {
       '// Only the Ed25519 PUBLIC key is embedded in the client app.',
       `const LICENSE_PUBLIC_KEY_PEM = ${JSON.stringify(publicKey)};`,
       `const DEFAULT_LICENSE_SERVER_URL = process.env.LICENSE_SERVER_URL || 'https://whatsapp-agent-license-server.vercel.app';`,
+      `const MASTER_LICENSE_KEY_HASH = ${JSON.stringify(masterKeyHash)};`,
       '',
-      'module.exports = { LICENSE_PUBLIC_KEY_PEM, DEFAULT_LICENSE_SERVER_URL };',
+      'module.exports = { LICENSE_PUBLIC_KEY_PEM, DEFAULT_LICENSE_SERVER_URL, MASTER_LICENSE_KEY_HASH };',
       '',
     ].join('\n'),
     'utf8'
   );
 
-  // Next.js TypeScript public key module
+  // TypeScript public key module
   const srcLicenseDir = path.join(ROOT, 'src', 'lib', 'license');
   fs.mkdirSync(srcLicenseDir, { recursive: true });
   fs.writeFileSync(
@@ -64,6 +67,7 @@ function main() {
       '// Only the Ed25519 PUBLIC key is embedded in the client app.',
       `export const LICENSE_PUBLIC_KEY_PEM = ${JSON.stringify(publicKey)};`,
       `export const DEFAULT_LICENSE_SERVER_URL = process.env.LICENSE_SERVER_URL || 'https://whatsapp-agent-license-server.vercel.app';`,
+      `export const MASTER_LICENSE_KEY_HASH = ${JSON.stringify(masterKeyHash)};`,
       '',
     ].join('\n'),
     'utf8'

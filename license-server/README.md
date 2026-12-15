@@ -1,4 +1,4 @@
-# Self-Hosted License Server (WhatsApp AI Sales Agent)
+# Self-Hosted License Server (Whats-Flow)
 
 Standalone, zero-dependency Node.js license server with Ed25519 cryptographic lease signing, HWID machine binding, monthly expiration enforcement, and a built-in Admin Dashboard (`/admin`).
 

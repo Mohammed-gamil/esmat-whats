@@ -54,7 +54,7 @@ export class WhatsAppService {
       return settingsApiKey.trim();
     }
 
-    return "esmat-whatsapp-agent-default-master-key-2026";
+    return "whats-flow-default-master-key";
   }
 
   static getHeaders(apiKey?: string) {

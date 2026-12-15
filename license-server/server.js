@@ -35,17 +35,37 @@ loadEnvFile(path.join(__dirname, '.env.keys'));
 
 const PORT = parseInt(process.env.PORT || '4100', 10);
 const ADMIN_SECRET = process.env.ADMIN_API_SECRET || '';
+const ADMIN_PATH = (process.env.ADMIN_PATH || '/admin').replace(/\/+$/, '') || '/admin';
+const TRUST_PROXY = String(process.env.TRUST_PROXY || '').toLowerCase() === 'true';
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 const PRIVATE_KEY_PEM = process.env.LICENSE_PRIVATE_KEY_B64
   ? Buffer.from(process.env.LICENSE_PRIVATE_KEY_B64, 'base64').toString('utf8')
   : (process.env.LICENSE_PRIVATE_KEY || '').replace(/\\n/g, '\n');
 
 const store = new LicenseStore(process.env.LICENSE_DATA_DIR || path.join(__dirname, 'data'));
 
+// Bounded in-memory IP rate limiter + admin brute-force lockout
+const MAX_BUCKETS = 10_000;
 const rateBuckets = new Map();
-function isRateLimited(ip, limit = 90, windowMs = 60_000) {
+const adminFailBuckets = new Map();
+
+function pruneMap(map) {
+  if (map.size < MAX_BUCKETS) return;
+  const now = Date.now();
+  for (const [k, v] of map) {
+    if (now > (v.resetAt || v.lockedUntil || 0)) map.delete(k);
+  }
+  if (map.size >= MAX_BUCKETS) map.clear();
+}
+
+function isRateLimited(ip, limit = 60, windowMs = 60_000) {
   const now = Date.now();
   const bucket = rateBuckets.get(ip);
   if (!bucket || now > bucket.resetAt) {
+    pruneMap(rateBuckets);
     rateBuckets.set(ip, { count: 1, resetAt: now + windowMs });
     return false;
   }
@@ -53,14 +73,65 @@ function isRateLimited(ip, limit = 90, windowMs = 60_000) {
   return bucket.count > limit;
 }
 
-function sendJson(res, statusCode, body) {
+function isAdminLockedOut(ip) {
+  const entry = adminFailBuckets.get(ip);
+  if (!entry) return false;
+  if (entry.lockedUntil && Date.now() < entry.lockedUntil) return true;
+  if (entry.lockedUntil && Date.now() >= entry.lockedUntil) {
+    adminFailBuckets.delete(ip);
+  }
+  return false;
+}
+
+function recordAdminFailure(ip) {
+  pruneMap(adminFailBuckets);
+  const now = Date.now();
+  const entry = adminFailBuckets.get(ip) || { count: 0, resetAt: now + 15 * 60_000, lockedUntil: 0 };
+  if (now > entry.resetAt) {
+    entry.count = 0;
+    entry.resetAt = now + 15 * 60_000;
+  }
+  entry.count += 1;
+  if (entry.count >= 10) {
+    entry.lockedUntil = now + 15 * 60_000;
+  }
+  adminFailBuckets.set(ip, entry);
+}
+
+function clearAdminFailure(ip) {
+  adminFailBuckets.delete(ip);
+}
+
+function getClientIp(req) {
+  if (TRUST_PROXY && req.headers['x-forwarded-for']) {
+    return String(req.headers['x-forwarded-for']).split(',')[0].trim() || 'unknown';
+  }
+  return String(req.socket?.remoteAddress || 'unknown');
+}
+
+function getCorsHeaders(req) {
+  const origin = req?.headers?.origin;
+  const headers = {
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'geolocation=(), microphone=(), camera=()',
+  };
+  if (origin && ALLOWED_ORIGINS.includes(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin;
+    headers['Vary'] = 'Origin';
+    headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization';
+    headers['Access-Control-Allow-Methods'] = 'GET, POST, DELETE, OPTIONS';
+  }
+  return headers;
+}
+
+function sendJson(res, statusCode, body, req = null) {
   const payload = JSON.stringify(body);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    ...getCorsHeaders(req),
   });
   res.end(payload);
 }
@@ -839,21 +910,30 @@ const ADMIN_HTML = `<!doctype html>
 </html>`;
 
 async function handleRequest(req, res) {
-  if (req.method === 'OPTIONS') {
-    return sendJson(res, 204, {});
-  }
-
   const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = reqUrl.pathname;
-  const clientIp = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
+
+  if (req.method === 'OPTIONS') {
+    return sendJson(res, 204, {}, req);
+  }
+
+  const clientIp = getClientIp(req);
 
   try {
     if (req.method === 'GET' && pathname === '/health') {
-      return sendJson(res, 200, { ok: true, service: 'whatsapp-agent-license-server', serverTime: Date.now() });
+      return sendJson(res, 200, { ok: true, service: 'whats-flow-license-server', serverTime: Date.now() }, req);
     }
 
-    if (req.method === 'GET' && (pathname === '/' || pathname === '/admin')) {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    if (req.method === 'GET' && pathname === ADMIN_PATH) {
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'no-referrer',
+        'Permissions-Policy': 'geolocation=(), microphone=(), camera=()',
+        'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+      });
       return res.end(ADMIN_HTML);
     }
 
@@ -890,30 +970,30 @@ async function handleRequest(req, res) {
 
     // ---- Public Client License Endpoints ----
     if (pathname.startsWith('/api/license/')) {
-      if (isRateLimited(clientIp, 90, 60_000)) {
-        return sendJson(res, 429, { success: false, code: 'RATE_LIMITED', error: 'Too many requests.' });
+      if (isRateLimited(clientIp, 60, 60_000)) {
+        return sendJson(res, 429, { success: false, code: 'RATE_LIMITED', error: 'Too many requests.' }, req);
       }
       if (!PRIVATE_KEY_PEM) {
-        return sendJson(res, 500, { success: false, code: 'SERVER_MISCONFIGURED', error: 'Signing key not configured.' });
+        return sendJson(res, 500, { success: false, code: 'SERVER_MISCONFIGURED', error: 'Signing key not configured.' }, req);
       }
       const body = await readJsonBody(req);
-      const licenseKey = String(body.licenseKey || '').trim().toUpperCase();
-      const hwid = String(body.hwid || '').trim();
+      const licenseKey = String(body.licenseKey || '').trim().toUpperCase().slice(0, 64);
+      const hwid = String(body.hwid || '').trim().slice(0, 128);
 
-      if (!licenseKey || !hwid) {
-        return sendJson(res, 400, { success: false, code: 'BAD_REQUEST', error: 'licenseKey and hwid are required.' });
+      if (!licenseKey || !hwid || !/^[A-Z0-9-]{6,64}$/.test(licenseKey) || !/^[a-zA-Z0-9_-]{8,128}$/.test(hwid)) {
+        return sendJson(res, 400, { success: false, code: 'BAD_REQUEST', error: 'Valid licenseKey and hwid are required.' }, req);
       }
 
       if (req.method === 'POST' && pathname === '/api/license/activate') {
         const record = await store.get(licenseKey);
         const check = await validateLicenseRecord(record, hwid, {
           bindIfAvailable: true,
-          deviceName: String(body.deviceName || ''),
-          appVersion: String(body.appVersion || ''),
-          termsVersionAccepted: String(body.termsVersionAccepted || ''),
+          deviceName: String(body.deviceName || '').slice(0, 100),
+          appVersion: String(body.appVersion || '').slice(0, 32),
+          termsVersionAccepted: String(body.termsVersionAccepted || '').slice(0, 32),
         });
         if (!check.ok) {
-          return sendJson(res, check.status, { success: false, code: check.code, error: check.error });
+          return sendJson(res, check.status, { success: false, code: check.code, error: check.error }, req);
         }
         const leaseToken = signLease(check.record, hwid, PRIVATE_KEY_PEM);
         const update = await store.getReleases();
@@ -931,17 +1011,17 @@ async function handleRequest(req, res) {
             entitlements: resolveEntitlements(check.record),
             termsVersionAccepted: check.record.termsVersionAccepted || '',
           },
-        });
+        }, req);
       }
 
       if (req.method === 'POST' && pathname === '/api/license/verify') {
         const record = await store.get(licenseKey);
         const check = await validateLicenseRecord(record, hwid, {
           bindIfAvailable: false,
-          appVersion: String(body.appVersion || ''),
+          appVersion: String(body.appVersion || '').slice(0, 32),
         });
         if (!check.ok) {
-          return sendJson(res, check.status, { success: false, code: check.code, error: check.error });
+          return sendJson(res, check.status, { success: false, code: check.code, error: check.error }, req);
         }
         const leaseToken = signLease(check.record, hwid, PRIVATE_KEY_PEM);
         const update = await store.getReleases();
@@ -959,43 +1039,51 @@ async function handleRequest(req, res) {
             entitlements: resolveEntitlements(check.record),
             termsVersionAccepted: check.record.termsVersionAccepted || '',
           },
-        });
+        }, req);
       }
 
       if (req.method === 'POST' && pathname === '/api/license/deactivate') {
         const record = await store.get(licenseKey);
         if (!record) {
-          return sendJson(res, 404, { success: false, code: 'INVALID_KEY', error: 'License key not found.' });
+          return sendJson(res, 404, { success: false, code: 'INVALID_KEY', error: 'License key not found.' }, req);
         }
         await store.update(licenseKey, (cur) => ({
           ...cur,
           hwids: (cur.hwids || []).filter((entry) => entry.hwid !== hwid),
         }));
-        return sendJson(res, 200, { success: true, message: 'Device unbound from license.' });
+        return sendJson(res, 200, { success: true, message: 'Device unbound from license.' }, req);
       }
     }
 
     // ---- Admin Endpoints ----
     if (pathname.startsWith('/api/admin/')) {
-      if (!ADMIN_SECRET || !timingSafeBearerMatch(req.headers.authorization || '', ADMIN_SECRET)) {
-        return sendJson(res, 401, { success: false, error: 'Unauthorized: Invalid ADMIN_API_SECRET' });
+      if (isAdminLockedOut(clientIp)) {
+        return sendJson(res, 429, { success: false, error: 'Too many failed admin attempts. Try again later.' }, req);
       }
+      if (!ADMIN_SECRET || !timingSafeBearerMatch(req.headers.authorization || '', ADMIN_SECRET)) {
+        recordAdminFailure(clientIp);
+        return sendJson(res, 401, { success: false, error: 'Unauthorized' }, req);
+      }
+      clearAdminFailure(clientIp);
 
       if (req.method === 'GET' && pathname === '/api/admin/licenses') {
         const list = (await store.list()).map((l) => ({
           ...l,
           entitlements: resolveEntitlements(l),
         }));
-        return sendJson(res, 200, { success: true, licenses: list });
+        return sendJson(res, 200, { success: true, licenses: list }, req);
       }
 
       if (req.method === 'POST' && pathname === '/api/admin/licenses') {
         const body = await readJsonBody(req);
-        const plan = String(body.plan || 'pro-monthly');
+        const plan = String(body.plan || 'pro-monthly').slice(0, 64);
         const planDef = PLAN_DEFAULTS[plan] || PLAN_DEFAULTS['pro-monthly'];
-        const durationDays = Math.max(1, Number(body.durationDays || 30));
-        const maxSeats = Math.max(1, Number(body.maxSeats || 1));
-        const key = body.customKey ? String(body.customKey).trim().toUpperCase() : generateLicenseKey();
+        const durationDays = Math.min(3650, Math.max(1, Math.floor(Number(body.durationDays || 30) || 30)));
+        const maxSeats = Math.min(100, Math.max(1, Math.floor(Number(body.maxSeats || 1) || 1)));
+        const key = body.customKey ? String(body.customKey).trim().toUpperCase().slice(0, 64) : generateLicenseKey();
+        if (!/^[A-Z0-9-]{6,64}$/.test(key)) {
+          return sendJson(res, 400, { success: false, error: 'Invalid license key format.' }, req);
+        }
         const now = new Date();
         const expiresAt = new Date(now.getTime() + durationDays * 86_400_000).toISOString();
 
@@ -1008,19 +1096,19 @@ async function handleRequest(req, res) {
 
         const created = await store.create({
           key,
-          customerName: String(body.customerName || 'Customer'),
-          customerEmail: String(body.customerEmail || ''),
+          customerName: String(body.customerName || 'Customer').slice(0, 120),
+          customerEmail: String(body.customerEmail || '').slice(0, 160),
           plan,
           status: 'active',
           maxSeats,
           entitlements,
           hwids: [],
-          notes: String(body.notes || ''),
+          notes: String(body.notes || '').slice(0, 500),
           createdAt: now.toISOString(),
           updatedAt: now.toISOString(),
           expiresAt,
         });
-        return sendJson(res, 201, { success: true, license: created });
+        return sendJson(res, 201, { success: true, license: created }, req);
       }
 
       if (req.method === 'GET' && pathname === '/api/admin/telemetry') {
@@ -1057,9 +1145,9 @@ async function handleRequest(req, res) {
         const key = decodeURIComponent(delMatch[1]).toUpperCase();
         const deleted = await store.delete(key);
         if (!deleted) {
-          return sendJson(res, 404, { success: false, error: 'License key not found.' });
+          return sendJson(res, 404, { success: false, error: 'License key not found.' }, req);
         }
-        return sendJson(res, 200, { success: true, deleted: key });
+        return sendJson(res, 200, { success: true, deleted: key }, req);
       }
 
       const match = pathname.match(/^\/api\/admin\/licenses\/([^/]+)\/(extend|revoke|reactivate|reset-hwid|limits)$/);
@@ -1068,13 +1156,13 @@ async function handleRequest(req, res) {
         const action = match[2];
         const existing = await store.get(key);
         if (!existing) {
-          return sendJson(res, 404, { success: false, error: 'License key not found.' });
+          return sendJson(res, 404, { success: false, error: 'License key not found.' }, req);
         }
         const body = await readJsonBody(req);
 
         let updated;
         if (action === 'extend') {
-          const days = Math.max(1, Number(body.days || 30));
+          const days = Math.min(3650, Math.max(1, Math.floor(Number(body.days || 30) || 30)));
           const baseMs = Math.max(Date.now(), new Date(existing.expiresAt).getTime());
           updated = await store.update(key, {
             expiresAt: new Date(baseMs + days * 86_400_000).toISOString(),
@@ -1102,13 +1190,14 @@ async function handleRequest(req, res) {
         return sendJson(res, 200, {
           success: true,
           license: { ...updated, entitlements: resolveEntitlements(updated) },
-        });
+        }, req);
       }
     }
 
-    return sendJson(res, 404, { success: false, error: 'Not found' });
+    return sendJson(res, 404, { success: false, error: 'Not found' }, req);
   } catch (err) {
-    return sendJson(res, 500, { success: false, error: err?.message || 'Internal server error' });
+    console.error('[LicenseServer] Request error:', err);
+    return sendJson(res, 500, { success: false, error: 'Internal server error' }, req);
   }
 }
 
@@ -1122,7 +1211,7 @@ if (require.main === module) {
     console.warn('[LicenseServer] WARNING: ADMIN_API_SECRET is not set. Admin endpoints will reject all requests.');
   }
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`[LicenseServer] Running on http://0.0.0.0:${PORT} (Admin UI: http://localhost:${PORT}/admin)`);
+    console.log(`[LicenseServer] Running on http://0.0.0.0:${PORT} (Admin UI: http://localhost:${PORT}${ADMIN_PATH})`);
   });
 }
 

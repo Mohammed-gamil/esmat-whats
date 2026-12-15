@@ -1,10 +1,10 @@
-// WhatsApp AI Sales Agent — Single-EXE Electron Main Process
-// Runs the Next.js standalone server + the OpenWA gateway sidecar
+// WhatsApp AI Sales Agent â€” Single-EXE Electron Main Process
+// Runs the local API server + the OpenWA gateway sidecar
 // from ONE Windows executable. No Node.js / Docker needed on the PC.
 //
 // Layout inside the packaged app (process.resourcesPath):
-//   standalone/server.js      <- Next.js production server (built)
-//   standalone/.next/static   <- Next.js static assets
+//   standalone/server.js      <- local server production server (built)
+//   standalone/.next/static   <- local server static assets
 //   standalone/public         <- public assets
 //   standalone/prisma/        <- Prisma schema (for first-run db push)
 //   openwa/dist/main.js       <- OpenWA gateway sidecar (optional but bundled)
@@ -34,7 +34,7 @@ let licenseHeartbeatTimer = null;
 
 let mainWindow = null;
 let tray = null;
-let nextServerProcess = null;
+let backendProcess = null;
 let openwaProcess = null;
 let isQuitting = false;
 let notificationServer = null;
@@ -43,16 +43,30 @@ let resolvedAppPort = parseInt(process.env.PORT || '3000', 10);
 const APP_PORT = parseInt(process.env.PORT || '3000', 10);
 const OPENWA_PORT = parseInt(process.env.OPENWA_PORT || '2785', 10);
 const NOTIFICATION_PORT = 39281;
-// Default gateway admin key. Must be >= 32 chars and not a known placeholder:
-// OpenWA refuses to boot in production (NODE_ENV=production) otherwise.
-const MASTER_KEY_DEFAULT = 'esmat-whatsapp-agent-default-master-key-2026';
+// Per-launch random OpenWA admin key fallback (>= 32 chars so OpenWA accepts it in production)
+const RUNTIME_OPENWA_KEY = crypto.randomBytes(32).toString('hex');
+
+function verifyBackendIntegrity(serverPath) {
+  const manifestPath = path.join(__dirname, 'backend-integrity.json');
+  if (!fs.existsSync(manifestPath)) {
+    throw new Error('Backend integrity manifest missing. Please reinstall Whats-Flow.');
+  }
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  if (!manifest?.serverSha256) {
+    throw new Error('Backend integrity manifest invalid. Please reinstall Whats-Flow.');
+  }
+  const actual = crypto.createHash('sha256').update(fs.readFileSync(serverPath)).digest('hex');
+  if (actual !== manifest.serverSha256) {
+    throw new Error('Backend integrity verification failed. Please reinstall Whats-Flow.');
+  }
+}
 // whatsapp-web.js inject/auth budget for slow machines (default 30s). Raises
 // both the auth wait and the outer init deadline (auth + 30s), keeping the
 // navigation-retry affordable on low-resource Windows PCs (upstream #353).
 const WWEBJS_AUTH_TIMEOUT_MS = '120000';
 
 // ---------------------------------------------------------------------------
-// 0. Single instance lock — second launch just focuses the window
+// 0. Single instance lock â€” second launch just focuses the window
 // ---------------------------------------------------------------------------
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -82,11 +96,11 @@ function getAppPaths() {
   return {
     isPackaged,
     resourceRoot,
-    standaloneDir: path.join(resourceRoot, 'standalone'),
-    standaloneServer: path.join(resourceRoot, 'standalone', 'server.js'),
+    backendDir: path.join(resourceRoot, 'backend'),
+    backendServer: path.join(resourceRoot, 'backend', 'server.js'),
     openwaDir: path.join(resourceRoot, openwaBase),
     openwaEntry: path.join(resourceRoot, openwaBase, 'dist', 'main.js'),
-    prismaSchema: path.join(resourceRoot, 'standalone', 'prisma', 'schema.prisma'),
+    prismaSchema: path.join(resourceRoot, 'backend', 'prisma', 'schema.prisma'),
     prismaSchemaFallback: path.join(resourceRoot, 'prisma', 'schema.prisma'),
     iconPng: path.join(resourceRoot, 'public', 'icon.png'),
   };
@@ -104,13 +118,13 @@ function syncPrismaSchema(dbPath, resourceRoot, prismaSchema, prismaSchemaFallba
   if (!schemaPath) return false;
 
   const prismaCli = path.join(resourceRoot, 'node_modules', 'prisma', 'build', 'index.js');
-  const standalonePrismaCli = path.join(
-    resourceRoot, 'standalone', 'node_modules', 'prisma', 'build', 'index.js'
+  const backendPrismaCli = path.join(
+    resourceRoot, 'backend', 'node_modules', 'prisma', 'build', 'index.js'
   );
   const cli = fs.existsSync(prismaCli)
     ? prismaCli
-    : fs.existsSync(standalonePrismaCli)
-    ? standalonePrismaCli
+    : fs.existsSync(backendPrismaCli)
+    ? backendPrismaCli
     : null;
   if (!cli) return false;
 
@@ -257,7 +271,7 @@ function setupUserDataDatabase() {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Port helpers — pick a free port if the default is taken
+// 3. Port helpers â€” pick a free port if the default is taken
 // ---------------------------------------------------------------------------
 function isPortFree(port, host = '127.0.0.1') {
   return new Promise((resolve) => {
@@ -270,7 +284,7 @@ function isPortFree(port, host = '127.0.0.1') {
 
 async function resolvePort(preferred) {
   if (await isPortFree(preferred)) return preferred;
-  console.warn(`[Ports] Port ${preferred} busy — searching for a free one...`);
+  console.warn(`[Ports] Port ${preferred} busy â€” searching for a free one...`);
   for (let p = preferred + 1; p < preferred + 50; p++) {
     if (await isPortFree(p)) {
       console.log(`[Ports] Using ${p} instead of ${preferred}.`);
@@ -301,7 +315,7 @@ function waitForServer(url, timeoutMs = 90000) {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Backend services: OpenWA sidecar + Next.js standalone server
+// 4. Backend services: OpenWA sidecar + local API server
 // ---------------------------------------------------------------------------
 async function startBackendServices(appPort, openwaPort) {
   setupUserDataDatabase();
@@ -355,12 +369,12 @@ async function startBackendServices(appPort, openwaPort) {
       const bundledChrome = process.env.PUPPETEER_EXECUTABLE_PATH || findBundledChrome(paths.openwaDir);
       if (engineType === 'whatsapp-web.js') {
         if (bundledChrome) console.log(`[OpenWA] Using Chromium at ${bundledChrome}`);
-        else console.warn('[OpenWA] No bundled Chromium found — whatsapp-web.js sessions need PUPPETEER_EXECUTABLE_PATH.');
+        else console.warn('[OpenWA] No bundled Chromium found â€” whatsapp-web.js sessions need PUPPETEER_EXECUTABLE_PATH.');
       } else {
         console.log('[OpenWA] Engine: baileys (browser-free, no Chromium needed)');
       }
       // Child stdio goes to log FILES (never a pipe to this GUI process, which
-      // has no console to drain it) — see userData/logs/openwa-sidecar.*.log.
+      // has no console to drain it) â€” see userData/logs/openwa-sidecar.*.log.
       const openwaOut = openLogFile(path.join(userDataPath, 'logs'), 'openwa-sidecar.log');
       const openwaErr = openLogFile(path.join(userDataPath, 'logs'), 'openwa-sidecar.error.log');
 
@@ -374,7 +388,7 @@ async function startBackendServices(appPort, openwaPort) {
           ELECTRON_RUN_AS_NODE: '1',
           PORT: String(openwaPort),
           API_PORT: String(openwaPort),
-          API_MASTER_KEY: process.env.OPENWA_API_KEY || process.env.API_MASTER_KEY || MASTER_KEY_DEFAULT,
+          API_MASTER_KEY: process.env.OPENWA_API_KEY || process.env.API_MASTER_KEY || RUNTIME_OPENWA_KEY,
           ...(bundledChrome ? { PUPPETEER_EXECUTABLE_PATH: bundledChrome } : {}),
           DATABASE_TYPE: 'sqlite',
           DATABASE_NAME: path.join(openwaRuntime, 'data', 'openwa.sqlite'),
@@ -409,24 +423,25 @@ async function startBackendServices(appPort, openwaPort) {
       openwaProcess = null;
     }
   } else {
-    console.log('[OpenWA] No bundled gateway found — app will use OPENWA_URL from settings (external gateway).');
+    console.log('[OpenWA] No bundled gateway found â€” app will use OPENWA_URL from settings (external gateway).');
   }
 
-  // ---- 4b. Next.js standalone server ----
+  // ---- 4b. local API server ----
   // Packaged: run the bundled standalone/server.js. Dev: assume `npm run dev` is running.
   if (!paths.isPackaged) {
-    console.log('[Next.js] Dev mode — expecting `npm run dev` on port', appPort);
+    console.log('[Server] Dev mode â€” expecting `npm run dev` on port', appPort);
     return;
   }
-  if (!fs.existsSync(paths.standaloneServer)) {
-    throw new Error(`Standalone server not found at ${paths.standaloneServer}. Rebuild the installer.`);
+  if (!fs.existsSync(paths.backendServer)) {
+    throw new Error(`Backend server not found at ${paths.backendServer}. Rebuild the installer.`);
   }
-  console.log('[Next.js] Launching bundled production server...');
-  const apiKey = process.env.OPENWA_API_KEY || process.env.API_MASTER_KEY || MASTER_KEY_DEFAULT;
-  const nextOut = openLogFile(path.join(userDataPath, 'logs'), 'nextjs.log');
-  const nextErr = openLogFile(path.join(userDataPath, 'logs'), 'nextjs.error.log');
-  nextServerProcess = spawn(process.execPath, [paths.standaloneServer], {
-    cwd: paths.standaloneDir,
+  verifyBackendIntegrity(paths.backendServer);
+  console.log('[Server] Launching bundled production server...');
+  const apiKey = process.env.OPENWA_API_KEY || process.env.API_MASTER_KEY || RUNTIME_OPENWA_KEY;
+  const nextOut = openLogFile(path.join(userDataPath, 'logs'), 'server.log');
+  const nextErr = openLogFile(path.join(userDataPath, 'logs'), 'server.error.log');
+  backendProcess = spawn(process.execPath, [paths.backendServer], {
+    cwd: paths.backendDir,
     env: {
       ...baseEnv,
       ELECTRON_RUN_AS_NODE: '1',
@@ -443,12 +458,12 @@ async function startBackendServices(appPort, openwaPort) {
     stdio: ['ignore', nextOut, nextErr],
     windowsHide: true,
   });
-  nextServerProcess.on('error', (e) => console.error(`[Next.js] spawn error: ${e.message}`));
-  nextServerProcess.on('exit', (code) => console.log(`[Next.js] exited with code ${code} (see logs/nextjs.error.log)`));
+  backendProcess.on('error', (e) => console.error(`[Server] spawn error: ${e.message}`));
+  backendProcess.on('exit', (code) => console.log(`[Server] exited with code ${code} (see logs/server.error.log)`));
 }
 
 // ---------------------------------------------------------------------------
-// 5. Notification bridge (Next.js -> native Windows toast)
+// 5. Notification bridge (local server -> native Windows toast)
 // ---------------------------------------------------------------------------
 function startNotificationServer() {
   notificationServer = http.createServer((req, res) => {
@@ -509,7 +524,7 @@ function findBundledChrome(openwaDir) {
 
 // Open a log file for append. Child stdio wired to files can never apply
 // backpressure to the parent (a GUI app with no console), and the files are
-// the only record when a sidecar fails — see %APPDATA%/<app>/logs.
+// the only record when a sidecar fails â€” see %APPDATA%/<app>/logs.
 function openLogFile(logsDir, name) {
   if (!fs.existsSync(logsDir)) fs.mkdirSync(logsDir, { recursive: true });
   return fs.openSync(path.join(logsDir, name), 'a');
@@ -518,7 +533,7 @@ function openLogFile(logsDir, name) {
 // Kill Chromium processes left over from a crash/kill whose profile lives
 // under our runtime dir, and drop their stale Singleton lock files. A new
 // browser launched into a locked profile collides on LevelDB locks and dies
-// with "Execution context was destroyed" — an unrecoverable session failure.
+// with "Execution context was destroyed" â€” an unrecoverable session failure.
 // Only touches browsers using OUR runtime path; the user's own Chrome is left
 // alone. Runs before the sidecar spawns (no gateway owns those browsers yet).
 function reapStaleSessionBrowsers(openwaRuntime, logsDir) {
@@ -588,7 +603,7 @@ function createWindow(appPort) {
     height: 900,
     minWidth: 1080,
     minHeight: 720,
-    title: 'WhatsApp AI Sales Agent',
+    title: 'Whats-Flow — quart-ai',
     icon: resolveIcon(),
     backgroundColor: '#0f172a',
     autoHideMenuBar: true,
@@ -596,7 +611,7 @@ function createWindow(appPort) {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: false,
+      sandbox: true,
       devTools: !app.isPackaged,
     },
   });
@@ -616,7 +631,10 @@ function createWindow(appPort) {
     });
   }
 
-  mainWindow.loadURL(`http://127.0.0.1:${appPort}`);
+  const uiUrl = app.isPackaged
+    ? `http://127.0.0.1:${appPort}`
+    : (process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173');
+  mainWindow.loadURL(uiUrl);
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
     return { action: 'deny' };
@@ -629,8 +647,8 @@ function createWindow(appPort) {
       mainWindow.hide();
       try {
         tray?.displayBalloon?.({
-          title: 'WhatsApp AI Agent',
-          content: 'Minimized to system tray. The WhatsApp engine keeps running in the background.',
+          title: 'Whats-Flow by quart-ai',
+          content: 'Minimized to system tray. The Whats-Flow engine keeps running in the background.',
         });
       } catch { /* balloon is best-effort */ }
     }
@@ -643,13 +661,13 @@ function setupTray(appPort) {
     ? path.join(dir, 'tray-icon.png')
     : resolveIcon();
   if (!trayIcon || !fs.existsSync(trayIcon)) {
-    console.warn('[Tray] No tray icon found — running without tray.');
+    console.warn('[Tray] No tray icon found â€” running without tray.');
     return;
   }
   tray = new Tray(trayIcon);
   const contextMenu = Menu.buildFromTemplate([
     {
-      label: 'Open WhatsApp Agent Dashboard',
+      label: 'Open Whats-Flow Dashboard',
       click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } },
     },
     {
@@ -667,11 +685,11 @@ function setupTray(appPort) {
     },
     { type: 'separator' },
     {
-      label: 'Quit WhatsApp Agent',
+      label: 'Quit Whats-Flow',
       click: () => { isQuitting = true; app.quit(); },
     },
   ]);
-  tray.setToolTip('WhatsApp AI Sales Agent (Running)');
+  tray.setToolTip('Whats-Flow by quart-ai (Running)');
   tray.setContextMenu(contextMenu);
   tray.on('double-click', () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } });
 }
@@ -693,7 +711,7 @@ function cleanupChildProcesses() {
   console.log('[App] Cleaning up backend processes...');
   if (licenseHeartbeatTimer) { clearInterval(licenseHeartbeatTimer); licenseHeartbeatTimer = null; }
   if (notificationServer) { try { notificationServer.close(); } catch { /* ignore */ } }
-  if (nextServerProcess?.pid) { killProcessTree(nextServerProcess.pid); nextServerProcess = null; }
+  if (backendProcess?.pid) { killProcessTree(backendProcess.pid); backendProcess = null; }
   if (openwaProcess?.pid) { killProcessTree(openwaProcess.pid); openwaProcess = null; }
 }
 
@@ -727,7 +745,7 @@ ipcMain.handle('license:deactivate', async () =>
 );
 
 // ---------------------------------------------------------------------------
-// 9. Lifecycle — one exe starts everything
+// 9. Lifecycle â€” one exe starts everything
 // ---------------------------------------------------------------------------
 app.whenReady().then(async () => {
   startNotificationServer();
@@ -748,6 +766,9 @@ app.whenReady().then(async () => {
 
   try {
     const checks = [waitForServer(`http://127.0.0.1:${appPort}`)];
+    if (!app.isPackaged) {
+      checks.push(waitForServer(process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173'));
+    }
     if (openwaProcess) {
       checks.push(
         waitForServer(`http://127.0.0.1:${openwaPort}`, 90000).catch((e) => {
@@ -801,3 +822,4 @@ app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0) createWindow(resolvedAppPort);
   else if (mainWindow) mainWindow.show();
 });
+

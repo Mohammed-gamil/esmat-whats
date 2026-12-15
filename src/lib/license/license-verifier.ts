@@ -141,7 +141,7 @@ export function maskLicenseKey(key: string): string {
 
 export function getLicenseDataDir(): string {
   if (process.env.LICENSE_DATA_DIR) return process.env.LICENSE_DATA_DIR;
-  if (process.env.APPDATA) return path.join(process.env.APPDATA, 'WhatsApp AI Sales Agent');
+  if (process.env.APPDATA) return path.join(process.env.APPDATA, 'Whats-Flow');
   return path.join(process.cwd(), '.license');
 }
 

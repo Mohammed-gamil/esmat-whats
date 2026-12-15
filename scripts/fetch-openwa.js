@@ -31,7 +31,11 @@ async function main() {
     return;
   }
 
-  if (!fs.existsSync(OPENWA_DIR)) {
+  const pkgPath = path.join(OPENWA_DIR, 'package.json');
+  if (!fs.existsSync(OPENWA_DIR) || !fs.existsSync(pkgPath)) {
+    if (fs.existsSync(OPENWA_DIR)) {
+      fs.rmSync(OPENWA_DIR, { recursive: true, force: true });
+    }
     console.log(`[openwa] Cloning ${REPO} (shallow)...`);
     run(`git clone --depth 1 ${REPO} openwa`, ROOT);
   } else {
@@ -43,7 +47,6 @@ async function main() {
     }
   }
 
-  const pkgPath = path.join(OPENWA_DIR, 'package.json');
   if (!fs.existsSync(pkgPath)) {
     throw new Error(`[openwa] No package.json in ${OPENWA_DIR} — is OPENWA_REPO correct?`);
   }
