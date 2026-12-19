@@ -89,8 +89,18 @@ export function extractVariables(text: string): string[] {
 export function extractVariablesFromVariations(variations: MessageVariation[]): string[] {
   const allVariables = new Set<string>();
   variations.forEach((varObj) => {
-    const vars = extractVariables(varObj.content);
-    vars.forEach((v) => allVariables.add(v));
+    extractVariables(varObj.content).forEach((v) => allVariables.add(v));
+    if (varObj.imageUrl) {
+      extractVariables(varObj.imageUrl).forEach((v) => allVariables.add(v));
+    }
+    if (Array.isArray(varObj.steps)) {
+      varObj.steps.forEach((step) => {
+        extractVariables(step.content).forEach((v) => allVariables.add(v));
+        if (step.imageUrl) {
+          extractVariables(step.imageUrl).forEach((v) => allVariables.add(v));
+        }
+      });
+    }
   });
   return Array.from(allVariables);
 }
@@ -202,7 +212,13 @@ export function buildRecipientQueue(
     return [];
   }
 
-  const validVariations = variations.filter((v) => v.content.trim().length > 0);
+  const validVariations = variations.filter(
+    (v) =>
+      v.content.trim().length > 0 ||
+      Boolean(v.imageUrl?.trim()) ||
+      (Array.isArray(v.steps) &&
+        v.steps.some((s) => s.content.trim().length > 0 || Boolean(s.imageUrl?.trim())))
+  );
   if (validVariations.length === 0) return [];
 
   return rows.map((row, index) => {
@@ -224,6 +240,27 @@ export function buildRecipientQueue(
       ? renderMessageTemplate(assignedVariation.imageUrl, row)
       : undefined;
 
+    // Resolve optional ordered follow-up steps (greeting -> offer -> image, etc.)
+    const resolvedSteps = Array.isArray(assignedVariation.steps)
+      ? assignedVariation.steps
+          .map((step) => {
+            const stepContent = renderMessageTemplate(step.content || '', row);
+            const stepImageUrl = step.imageUrl
+              ? renderMessageTemplate(step.imageUrl, row).trim()
+              : '';
+            const rawDelay = Number(step.delayBeforeSeconds);
+            const delayBeforeSeconds = Number.isFinite(rawDelay)
+              ? Math.min(Math.max(Math.round(rawDelay), 1), 60)
+              : 3;
+            return {
+              content: stepContent,
+              imageUrl: stepImageUrl || undefined,
+              delayBeforeSeconds,
+            };
+          })
+          .filter((s) => s.content.trim().length > 0 || Boolean(s.imageUrl))
+      : undefined;
+
     return {
       id: `queue_${index + 1}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       recipientId: row.__id,
@@ -232,6 +269,7 @@ export function buildRecipientQueue(
       assignedVariation,
       resolvedMessage,
       imageUrl: resolvedImageUrl || undefined,
+      resolvedSteps: resolvedSteps && resolvedSteps.length > 0 ? resolvedSteps : undefined,
       status: 'queued',
     };
   });

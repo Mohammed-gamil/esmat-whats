@@ -214,13 +214,13 @@ export function CampaignRightRail({
           </div>
 
           {/* Chat Message Bubble Area */}
-          <div className="p-4 min-h-[205px] flex flex-col justify-end">
+          <div className="p-4 min-h-[205px] flex flex-col justify-end gap-2">
             <motion.div
               key={`${activeVariation?.id || 'v'}-${safeRowIndex}-${spinSeed}-${resolvedMessage.slice(0, 24)}`}
               initial={prefersReduced ? false : { scale: 0.985, opacity: 0.92 }}
               animate={{ scale: 1, opacity: 1 }}
               transition={SPRING_PRIMARY}
-              className={`max-w-[94%] self-end rounded-2xl rounded-tr-sm px-3.5 py-2.5 bg-[var(--wa-bubble-out)] text-[var(--wa-ink)] border border-black/5 dark:border-white/10 shadow-sm space-y-2`}
+              className="max-w-[94%] self-end rounded-2xl rounded-tr-sm px-3.5 py-2.5 bg-[var(--wa-bubble-out)] text-[var(--wa-ink)] border border-black/5 dark:border-white/10 shadow-sm space-y-2"
             >
               {activeVariation?.imageUrl && (
                 <div className="rounded-xl overflow-hidden border border-black/10 max-h-32">
@@ -249,6 +249,66 @@ export function CampaignRightRail({
                 <CheckCheck className="w-3.5 h-3.5 text-[#1D63FF] dark:text-[#53BDEB]" />
               </div>
             </motion.div>
+
+            {/* Ordered follow-up sequence bubbles */}
+            {Array.isArray(activeVariation?.steps) &&
+              activeVariation.steps
+                .filter((s) => s.content.trim().length > 0 || Boolean(s.imageUrl?.trim()))
+                .map((step, idx) => {
+                  const stepResolved = resolvePreviewTextWithSpintax(
+                    step.content || '',
+                    previewRow,
+                    spinSeed + idx + 1
+                  );
+                  const stepDir =
+                    directionOverride === 'auto'
+                      ? detectTextDirection(stepResolved)
+                      : directionOverride;
+                  const delaySec = Number.isFinite(Number(step.delayBeforeSeconds))
+                    ? Math.min(Math.max(Number(step.delayBeforeSeconds), 1), 60)
+                    : 3;
+
+                  return (
+                    <React.Fragment key={step.id}>
+                      <div className="self-end px-2.5 py-0.5 rounded-full bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] text-[10px] font-mono text-[var(--wa-ink-muted)] tabular-nums shadow-xs">
+                        typing… {delaySec}s
+                      </div>
+                      <motion.div
+                        initial={prefersReduced ? false : { scale: 0.985, opacity: 0.92 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        transition={SPRING_PRIMARY}
+                        className="max-w-[94%] self-end rounded-2xl rounded-tr-sm px-3.5 py-2.5 bg-[var(--wa-bubble-out)] text-[var(--wa-ink)] border border-black/5 dark:border-white/10 shadow-sm space-y-2"
+                      >
+                        {step.imageUrl && (
+                          <div className="rounded-xl overflow-hidden border border-black/10 max-h-32">
+                            <img
+                              src={step.imageUrl}
+                              alt={`Follow-up ${idx + 2} attachment`}
+                              className="w-full h-full object-cover"
+                              onError={(e) => {
+                                (e.target as HTMLImageElement).style.display = 'none';
+                              }}
+                            />
+                          </div>
+                        )}
+                        {stepResolved && (
+                          <p
+                            dir={stepDir}
+                            className={`text-[13px] leading-[1.6] whitespace-pre-wrap break-words bidi-plaintext ${
+                              stepDir === 'rtl' ? 'text-right' : 'text-left'
+                            }`}
+                          >
+                            {stepResolved}
+                          </p>
+                        )}
+                        <div className="flex items-center justify-end gap-1 text-[10px] text-[var(--wa-ink-muted)] tabular-nums">
+                          <span>Msg {idx + 2} · {timeLabel}</span>
+                          <CheckCheck className="w-3.5 h-3.5 text-[#1D63FF] dark:text-[#53BDEB]" />
+                        </div>
+                      </motion.div>
+                    </React.Fragment>
+                  );
+                })}
           </div>
         </div>
       </div>

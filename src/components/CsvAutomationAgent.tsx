@@ -123,6 +123,7 @@ export function CsvAutomationAgent({
     maxDelaySeconds: 35,
     batchPauseEvery: 25,
     batchPauseMinutes: 5,
+    simulateTyping: true,
   });
 
   const [sessions, setSessions] = useState<OpenWaSessionDto[]>([]);

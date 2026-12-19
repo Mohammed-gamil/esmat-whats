@@ -815,12 +815,8 @@ export class CsvAutomationRunner {
         ? resolveSpintax(item.resolvedMessage)
         : item.resolvedMessage;
 
-      // Simulate human typing at most ONCE per recipient (prevents double-sleep on image->text fallback)
-      let typingSimulated = false;
-      const simulateTypingOnce = async () => {
-        if (!this.simulateTyping || typingSimulated) return;
-        typingSimulated = true;
-        // Fire-and-forget presence indicator (best-effort)
+      const sendTypingPresence = () => {
+        if (!this.simulateTyping) return;
         axios
           .post(
             `${targetUrl}/sessions/${encodeURIComponent(activeSessionId!)}/chats/typing`,
@@ -828,24 +824,83 @@ export class CsvAutomationRunner {
             { headers, timeout: 3000 }
           )
           .catch(() => {});
-        const typingMs = Math.min(Math.max((messageText.length || 10) * 35, 1000), 3500);
-        await new Promise((resolve) => setTimeout(resolve, typingMs));
       };
 
-      const hasImage = !!(item.imageUrl && item.imageUrl.trim());
-      if (hasImage) {
-        await simulateTypingOnce();
-
-        const sendPayload = {
-          chatId: formattedChatId,
-          image: { url: item.imageUrl!.trim() },
-          caption: messageText || '',
+      const dispatchOneStep = async (
+        stepText: string,
+        stepImageUrl: string | undefined,
+        waitMs: number,
+        isFollowUp: boolean
+      ): Promise<{ success: boolean; messageId?: string; errorCode?: string; error?: string }> => {
+        let typingSimulated = false;
+        const simulateOnce = async () => {
+          if (typingSimulated) return;
+          typingSimulated = true;
+          if (isFollowUp) {
+            if (this.simulateTyping) sendTypingPresence();
+            if (waitMs > 0) {
+              await new Promise((resolve) => setTimeout(resolve, waitMs));
+            }
+          } else if (this.simulateTyping) {
+            sendTypingPresence();
+            const typingMs = Math.min(Math.max((stepText.length || 10) * 35, 1000), 3500);
+            await new Promise((resolve) => setTimeout(resolve, typingMs));
+          }
         };
 
-        const imgRes = await axios
+        const hasImage = !!(stepImageUrl && stepImageUrl.trim());
+        if (hasImage) {
+          await simulateOnce();
+
+          const sendPayload = {
+            chatId: formattedChatId,
+            image: { url: stepImageUrl!.trim() },
+            caption: stepText || '',
+          };
+
+          const imgRes = await axios
+            .post(
+              `${targetUrl}/sessions/${encodeURIComponent(activeSessionId!)}/messages/send-image`,
+              sendPayload,
+              { headers, timeout: 60000 }
+            )
+            .catch((err) => ({
+              data: err.response?.data || { success: false, error: err.message },
+              status: err.response?.status || 500,
+            }));
+
+          const isImgSuccess =
+            (imgRes.status >= 200 && imgRes.status < 300) ||
+            !!imgRes.data?.messageId ||
+            !!imgRes.data?.id ||
+            imgRes.data?.success === true;
+
+          if (isImgSuccess) {
+            const msgId = imgRes.data?.messageId || imgRes.data?.id || imgRes.data?.key?.id;
+            return { success: true, messageId: msgId };
+          }
+
+          console.warn(
+            '[CsvAutomationRunner] Image send failed, falling back to text:',
+            imgRes.data?.error || imgRes.data?.message || `Status ${imgRes.status}`
+          );
+          // If the step was image-only with no text caption, return the image error directly.
+          if (!stepText.trim()) {
+            const rawErr = imgRes.data?.message || imgRes.data?.error;
+            return {
+              success: false,
+              errorCode: `HTTP_${imgRes.status}`,
+              error: String(Array.isArray(rawErr) ? rawErr.join(', ') : rawErr || `Image send failed (${imgRes.status})`),
+            };
+          }
+        }
+
+        await simulateOnce();
+
+        const textRes = await axios
           .post(
-            `${targetUrl}/sessions/${encodeURIComponent(activeSessionId)}/messages/send-image`,
-            sendPayload,
+            `${targetUrl}/sessions/${encodeURIComponent(activeSessionId!)}/messages/send-text`,
+            { chatId: formattedChatId, text: stepText },
             { headers, timeout: 60000 }
           )
           .catch((err) => ({
@@ -853,56 +908,76 @@ export class CsvAutomationRunner {
             status: err.response?.status || 500,
           }));
 
-        const isImgSuccess =
-          (imgRes.status >= 200 && imgRes.status < 300) ||
-          !!imgRes.data?.messageId ||
-          !!imgRes.data?.id ||
-          imgRes.data?.success === true;
+        const isTextSuccess =
+          (textRes.status >= 200 && textRes.status < 300) ||
+          !!textRes.data?.messageId ||
+          !!textRes.data?.id ||
+          textRes.data?.success === true;
 
-        if (isImgSuccess) {
-          const msgId = imgRes.data?.messageId || imgRes.data?.id || imgRes.data?.key?.id;
-          return { success: true, messageId: msgId, renderedMessage: messageText };
+        if (isTextSuccess) {
+          const msgId = textRes.data?.messageId || textRes.data?.id || textRes.data?.key?.id;
+          return { success: true, messageId: msgId };
         }
 
-        console.warn(
-          '[CsvAutomationRunner] Image send failed, falling back to text:',
-          imgRes.data?.error || imgRes.data?.message || `Status ${imgRes.status}`
-        );
+        const rawErr = textRes.data?.message || textRes.data?.error;
+        const errText = Array.isArray(rawErr)
+          ? rawErr.join(', ')
+          : rawErr || `Gateway returned status ${textRes.status}`;
+
+        return {
+          success: false,
+          errorCode: `HTTP_${textRes.status}`,
+          error: String(errText),
+        };
+      };
+
+      const firstResult = await dispatchOneStep(messageText, item.imageUrl, 0, false);
+      if (!firstResult.success) {
+        return firstResult;
       }
 
-      await simulateTypingOnce();
+      const renderedParts: string[] = messageText.trim() ? [messageText] : [];
+      let lastMessageId = firstResult.messageId;
 
-      const textRes = await axios
-        .post(
-          `${targetUrl}/sessions/${encodeURIComponent(activeSessionId)}/messages/send-text`,
-          { chatId: formattedChatId, text: messageText },
-          { headers, timeout: 60000 }
-        )
-        .catch((err) => ({
-          data: err.response?.data || { success: false, error: err.message },
-          status: err.response?.status || 500,
-        }));
+      if (Array.isArray(item.resolvedSteps) && item.resolvedSteps.length > 0) {
+        for (const step of item.resolvedSteps) {
+          if (this.state.status !== 'running') {
+            break;
+          }
+          const stepText = hasSpintax(step.content || '')
+            ? resolveSpintax(step.content || '')
+            : step.content || '';
+          const stepImage = step.imageUrl?.trim() || undefined;
+          if (!stepText.trim() && !stepImage) continue;
 
-      const isTextSuccess =
-        (textRes.status >= 200 && textRes.status < 300) ||
-        !!textRes.data?.messageId ||
-        !!textRes.data?.id ||
-        textRes.data?.success === true;
-
-      if (isTextSuccess) {
-        const msgId = textRes.data?.messageId || textRes.data?.id || textRes.data?.key?.id;
-        return { success: true, messageId: msgId, renderedMessage: messageText };
+          const clampedDelaySec = Math.min(
+            Math.max(Number.isFinite(step.delayBeforeSeconds) ? step.delayBeforeSeconds : 3, 1),
+            60
+          );
+          const stepRes = await dispatchOneStep(
+            stepText,
+            stepImage,
+            clampedDelaySec * 1000,
+            true
+          );
+          if (!stepRes.success) {
+            return {
+              success: false,
+              messageId: lastMessageId,
+              errorCode: stepRes.errorCode,
+              error: `Follow-up step failed: ${stepRes.error || 'Unknown error'}`,
+              renderedMessage: renderedParts.join('\n\n'),
+            };
+          }
+          if (stepRes.messageId) lastMessageId = stepRes.messageId;
+          if (stepText.trim()) renderedParts.push(stepText);
+        }
       }
-
-      const rawErr = textRes.data?.message || textRes.data?.error;
-      const errText = Array.isArray(rawErr)
-        ? rawErr.join(', ')
-        : rawErr || `Gateway returned status ${textRes.status}`;
 
       return {
-        success: false,
-        errorCode: `HTTP_${textRes.status}`,
-        error: String(errText),
+        success: true,
+        messageId: lastMessageId,
+        renderedMessage: renderedParts.join('\n\n') || messageText,
       };
     } catch (err: any) {
       const errMsg =

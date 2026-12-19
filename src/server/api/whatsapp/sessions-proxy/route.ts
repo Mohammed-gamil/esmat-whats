@@ -231,8 +231,15 @@ export async function POST(req: NextRequest) {
           formattedChatId = `${cleanPhone}@c.us`;
         }
 
-        // Optional Human Typing Simulation delay
+        // Optional Human Typing Simulation presence + delay
         if (simulateTyping) {
+          axios
+            .post(
+              `${targetUrl}/sessions/${encodeURIComponent(activeSessionId)}/chats/typing`,
+              { chatId: formattedChatId, state: "composing" },
+              { headers, timeout: 3000 }
+            )
+            .catch(() => {});
           const typingMs = Math.min(Math.max(text.length * 35, 1200), 4000);
           await new Promise((resolve) => setTimeout(resolve, typingMs));
         }
@@ -289,6 +296,13 @@ export async function POST(req: NextRequest) {
 
         // Humanization: simulate typing presence before sending image
         if (simulateTyping) {
+          axios
+            .post(
+              `${targetUrl}/sessions/${encodeURIComponent(imgActiveSessionId)}/chats/typing`,
+              { chatId: imgFormattedChatId, state: "composing" },
+              { headers, timeout: 3000 }
+            )
+            .catch(() => {});
           const typingMs = Math.min(Math.max((imgCaption.length || 10) * 40, 1500), 5000);
           await new Promise((resolve) => setTimeout(resolve, typingMs));
         }

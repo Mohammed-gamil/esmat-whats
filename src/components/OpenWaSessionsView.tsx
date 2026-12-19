@@ -186,23 +186,26 @@ export function OpenWaSessionsView() {
     [checkSessionDrops]
   );
 
-  // Setup live polling every 3 seconds with cleanup abort
+  // Setup live polling (3s while gateway is starting/unreachable, 10s steady-state) with hidden-tab pause
   useEffect(() => {
     fetchSessionsList(true);
 
     if (pollingTimerRef.current) clearInterval(pollingTimerRef.current);
 
     if (isLivePolling) {
+      const intervalMs = gatewayReachable === false ? 3000 : 10000;
       pollingTimerRef.current = setInterval(() => {
-        fetchSessionsList(false);
-      }, 3000);
+        if (typeof document === 'undefined' || !document.hidden) {
+          fetchSessionsList(false);
+        }
+      }, intervalMs);
     }
 
     return () => {
       if (pollingTimerRef.current) clearInterval(pollingTimerRef.current);
       if (abortControllerRef.current) abortControllerRef.current.abort();
     };
-  }, [isLivePolling, fetchSessionsList]);
+  }, [isLivePolling, gatewayReachable, fetchSessionsList]);
 
   // DNC Drawer helpers
   const loadDncList = useCallback(async () => {

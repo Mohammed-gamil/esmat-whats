@@ -62,8 +62,84 @@ let lastOpenwaLaunchConfig = null;
 const APP_PORT = parseInt(process.env.PORT || '3000', 10);
 const OPENWA_PORT = parseInt(process.env.OPENWA_PORT || '2785', 10);
 const NOTIFICATION_PORT = 39281;
-// Per-launch random OpenWA admin key fallback (>= 32 chars so OpenWA accepts it in production)
-const RUNTIME_OPENWA_KEY = crypto.randomBytes(32).toString('hex');
+
+/**
+ * Resolve or create a stable per-machine OpenWA API master key (>= 32 chars).
+ * Persisted in userData/openwa-runtime/data/.api-key and verified against
+ * OpenWA's main.sqlite api_keys table so Launch #2+ or upgrades never mismatch.
+ */
+function ensureMainSqliteSyncedWithKey(openwaRuntime, resolvedKey) {
+  const mainDb = path.join(openwaRuntime, 'data', 'main.sqlite');
+  if (!fs.existsSync(mainDb)) return;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(mainDb);
+    try {
+      const row = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='api_keys'").get();
+      if (!row) return;
+      const pepper = process.env.API_KEY_PEPPER;
+      const expectedHash = pepper
+        ? crypto.createHmac('sha256', pepper).update(resolvedKey).digest('hex')
+        : crypto.createHash('sha256').update(resolvedKey).digest('hex');
+      const match = db.prepare('SELECT 1 AS ok FROM api_keys WHERE keyHash = ? AND isActive = 1 LIMIT 1').get(expectedHash);
+      if (!match) {
+        db.exec('DELETE FROM api_keys;');
+        console.log('[OpenWA] Cleared mismatched api_keys in main.sqlite to re-seed persisted key.');
+      }
+    } finally {
+      db.close();
+    }
+  } catch (err) {
+    console.warn('[OpenWA] Could not verify/reset api_keys in main.sqlite:', err.message);
+  }
+}
+
+function isValidOpenwaKey(val) {
+  return typeof val === 'string' && /^[a-zA-Z0-9._-]{32,256}$/.test(val);
+}
+
+function resolvePersistentOpenwaKey(openwaRuntime, isPackaged) {
+  const envKey = (process.env.OPENWA_API_KEY || process.env.API_MASTER_KEY || '').trim();
+  if (isValidOpenwaKey(envKey)) {
+    ensureMainSqliteSyncedWithKey(openwaRuntime, envKey);
+    return envKey;
+  }
+
+  if (!isPackaged) {
+    const devKeyPath = path.join(process.cwd(), 'openwa', 'data', '.api-key');
+    try {
+      if (fs.existsSync(devKeyPath)) {
+        const devKey = fs.readFileSync(devKeyPath, 'utf8').trim();
+        if (isValidOpenwaKey(devKey)) return devKey;
+      }
+    } catch { /* ignore */ }
+  }
+
+  const keyFile = path.join(openwaRuntime, 'data', '.api-key');
+  let resolved = null;
+  try {
+    if (fs.existsSync(keyFile)) {
+      const saved = fs.readFileSync(keyFile, 'utf8').trim();
+      if (isValidOpenwaKey(saved)) resolved = saved;
+      else console.warn('[OpenWA] Discarding corrupted .api-key file; regenerating.');
+    }
+  } catch { /* ignore */ }
+
+  if (!resolved) {
+    resolved = crypto.randomBytes(32).toString('hex');
+    try {
+      fs.mkdirSync(path.dirname(keyFile), { recursive: true });
+      const tmpFile = `${keyFile}.tmp`;
+      fs.writeFileSync(tmpFile, resolved, { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(tmpFile, keyFile);
+    } catch (err) {
+      console.warn('[OpenWA] Could not persist .api-key file:', err.message);
+    }
+  }
+
+  ensureMainSqliteSyncedWithKey(openwaRuntime, resolved);
+  return resolved;
+}
 
 function verifyBackendIntegrity(serverPath) {
   const manifestPath = path.join(__dirname, 'backend-integrity.json');
@@ -370,7 +446,7 @@ function spawnOpenwaSidecar(cfg) {
     }
     const openwaOut = openLogFile(path.join(userDataPath, 'logs'), 'openwa-sidecar.log');
     const openwaErr = openLogFile(path.join(userDataPath, 'logs'), 'openwa-sidecar.error.log');
-    const apiMasterKey = process.env.OPENWA_API_KEY || process.env.API_MASTER_KEY || RUNTIME_OPENWA_KEY;
+    const apiMasterKey = cfg.apiMasterKey || resolvePersistentOpenwaKey(openwaRuntime, paths.isPackaged);
 
     openwaStartedAt = Date.now();
     openwaConsecutiveFailures = 0;
@@ -383,6 +459,7 @@ function spawnOpenwaSidecar(cfg) {
         PORT: String(openwaPort),
         API_PORT: String(openwaPort),
         API_MASTER_KEY: apiMasterKey,
+        BOOTSTRAP_KEY_FILE: path.join(openwaRuntime, 'data', '.api-key'),
         SERVE_DASHBOARD: 'false',
         ENABLE_SWAGGER: 'false',
         ...(resolvedBrowser ? { PUPPETEER_EXECUTABLE_PATH: resolvedBrowser } : {}),
@@ -402,6 +479,9 @@ function spawnOpenwaSidecar(cfg) {
         WEBHOOK_SSRF_PROTECT: 'false',
         SSRF_ALLOWED_HOSTS: '127.0.0.1,localhost',
         CORS_ORIGINS: `http://127.0.0.1:${appPort},http://localhost:${appPort}`,
+        RATE_LIMIT_SHORT_LIMIT: process.env.RATE_LIMIT_SHORT_LIMIT || '200',
+        RATE_LIMIT_MEDIUM_LIMIT: process.env.RATE_LIMIT_MEDIUM_LIMIT || '5000',
+        RATE_LIMIT_LONG_LIMIT: process.env.RATE_LIMIT_LONG_LIMIT || '100000',
         PUPPETEER_ARGS: process.env.PUPPETEER_ARGS || '--no-sandbox,--disable-setuid-sandbox,--disable-gpu,--disable-dev-shm-usage,--no-first-run,--no-zygote,--disable-extensions,--disable-sync,--disable-translate,--js-flags=--max-old-space-size=384,--disable-blink-features=AutomationControlled,--enable-features=QuotaUnlimitedPoolSize,--disk-cache-size=52428800,--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
       },
       stdio: ['ignore', openwaOut, openwaErr],
@@ -429,12 +509,12 @@ function spawnOpenwaSidecar(cfg) {
   }
 }
 
-function startOpenwaWatchdog(openwaPort) {
+function startOpenwaWatchdog(openwaPort, resolvedKey) {
   if (openwaWatchdogTimer) {
     clearInterval(openwaWatchdogTimer);
     openwaWatchdogTimer = null;
   }
-  const apiKey = process.env.OPENWA_API_KEY || process.env.API_MASTER_KEY || RUNTIME_OPENWA_KEY;
+  const apiKey = resolvedKey || process.env.OPENWA_API_KEY || process.env.API_MASTER_KEY || '';
   openwaWatchdogTimer = setInterval(() => {
     if (isQuitting || !lastOpenwaLaunchConfig) return;
     if (!openwaProcess) {
@@ -530,9 +610,13 @@ async function startBackendServices(appPort, openwaPort) {
     if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
   }
 
+  const apiMasterKey = resolvePersistentOpenwaKey(openwaRuntime, paths.isPackaged);
+  process.env.OPENWA_API_KEY = apiMasterKey;
+  process.env.API_MASTER_KEY = apiMasterKey;
+
   if (fs.existsSync(paths.openwaEntry)) {
-    spawnOpenwaSidecar({ paths, openwaRuntime, openwaPort, appPort, baseEnv, userDataPath });
-    startOpenwaWatchdog(openwaPort);
+    spawnOpenwaSidecar({ paths, openwaRuntime, openwaPort, appPort, baseEnv, userDataPath, apiMasterKey });
+    startOpenwaWatchdog(openwaPort, apiMasterKey);
   } else {
     console.log('[OpenWA] No bundled gateway found — app will use OPENWA_URL from settings (external gateway).');
   }
@@ -548,7 +632,7 @@ async function startBackendServices(appPort, openwaPort) {
   }
   verifyBackendIntegrity(paths.backendServer);
   console.log('[Server] Launching bundled production server...');
-  const apiKey = process.env.OPENWA_API_KEY || process.env.API_MASTER_KEY || RUNTIME_OPENWA_KEY;
+  const apiKey = apiMasterKey;
   const nextOut = openLogFile(path.join(userDataPath, 'logs'), 'server.log');
   const nextErr = openLogFile(path.join(userDataPath, 'logs'), 'server.error.log');
   backendProcess = spawn(process.execPath, ['--max-old-space-size=384', paths.backendServer], {

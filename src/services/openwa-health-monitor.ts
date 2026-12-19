@@ -87,7 +87,7 @@ export class OpenWaHealthMonitor {
       const baseUrl = WhatsAppService.normalizeGatewayUrl(settings?.gatewayUrl);
       const headers = WhatsAppService.getHeaders(settings?.apiKey);
 
-      const res = await axios.get(`${baseUrl}/sessions`, {
+      const res = await axios.get(`${baseUrl}/api/sessions`, {
         headers,
         timeout: 5000,
         validateStatus: () => true,
@@ -127,7 +127,7 @@ export class OpenWaHealthMonitor {
               this.lastReconnectAt.set(sid, Date.now());
               this.snapshot.reconnectAttempt = attempt;
               void axios
-                .post(`${baseUrl}/sessions/${encodeURIComponent(sid)}/start`, {}, { headers, timeout: 8000 })
+                .post(`${baseUrl}/api/sessions/${encodeURIComponent(sid)}/start`, {}, { headers, timeout: 8000 })
                 .catch(() => {});
             }
           }

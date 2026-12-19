@@ -33,6 +33,7 @@ module.exports = {
   buildDependenciesFromSource: false,
   directories: {
     output: 'out',
+    buildResources: 'build',
   },
   // Electron main uses only built-in Node/Electron APIs; UI + API are pre-bundled in resources/backend.
   files: [
@@ -51,14 +52,19 @@ module.exports = {
     ],
   },
   nsis: {
-    oneClick: true,
+    oneClick: false,
     perMachine: false,
-    allowToChangeInstallationDirectory: false,
+    allowElevation: false,
+    allowToChangeInstallationDirectory: true,
     runAfterFinish: true,
     createDesktopShortcut: true,
     createStartMenuShortcut: true,
     shortcutName: 'Whats-Flow',
     deleteAppDataOnUninstall: false,
+    installerSidebar: 'build/installerSidebar.bmp',
+    installerHeader: 'build/installerHeader.bmp',
+    uninstallerSidebar: 'build/installerSidebar.bmp',
+    include: 'build/installer.nsh',
     artifactName: 'Whats-Flow-${version}-Setup.${ext}',
   },
   mac: {

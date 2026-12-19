@@ -21,8 +21,24 @@ export interface ConnectLeadsInput {
 
 export class WhatsAppService {
   static getOpenWaApiKey(settingsApiKey?: string): string {
+    const isCleanKey = (k?: string) => !!k && /^[a-zA-Z0-9._-]{16,256}$/.test(k);
+
+    // 1. Explicit runtime/Electron-injected env vars always win over stale files on disk
+    if (isCleanKey(process.env.OPENWA_API_KEY?.trim())) {
+      return process.env.OPENWA_API_KEY!.trim();
+    }
+
+    if (isCleanKey(process.env.API_MASTER_KEY?.trim())) {
+      return process.env.API_MASTER_KEY!.trim();
+    }
+
+    // 2. Fallback to persisted .api-key files (current whats-flow userData, dev openwa/, legacy paths)
     const appData = process.env.APPDATA || '';
     const candidatePaths = [
+      ...(appData ? [
+        path.join(appData, "whats-flow", "openwa-runtime", "data", ".api-key"),
+        path.join(appData, "Whats-Flow", "openwa-runtime", "data", ".api-key"),
+      ] : []),
       path.join(process.cwd(), "openwa", "data", ".api-key"),
       path.join(process.cwd(), "data", ".api-key"),
       path.join(__dirname, "..", "..", "openwa", "data", ".api-key"),
@@ -37,17 +53,9 @@ export class WhatsAppService {
       try {
         if (fs.existsSync(keyPath)) {
           const key = fs.readFileSync(keyPath, "utf-8").trim();
-          if (key) return key;
+          if (isCleanKey(key)) return key;
         }
       } catch (e) {}
-    }
-
-    if (process.env.OPENWA_API_KEY && process.env.OPENWA_API_KEY.trim()) {
-      return process.env.OPENWA_API_KEY.trim();
-    }
-
-    if (process.env.API_MASTER_KEY && process.env.API_MASTER_KEY.trim()) {
-      return process.env.API_MASTER_KEY.trim();
     }
 
     if (settingsApiKey && settingsApiKey.trim()) {
@@ -62,7 +70,7 @@ export class WhatsAppService {
       "Content-Type": "application/json",
       "Accept": "application/json",
     };
-    const validKey = (apiKey && apiKey.trim()) || this.getOpenWaApiKey();
+    const validKey = this.getOpenWaApiKey(apiKey);
     if (validKey) {
       headers["X-API-Key"] = validKey;
       headers["Authorization"] = `Bearer ${validKey}`;

@@ -74,6 +74,7 @@ export function DelaySettingsSection({
   );
   const batchPauseEvery = Math.max(0, delaySettings.batchPauseEvery ?? 25);
   const batchPauseMinutes = Math.max(0, delaySettings.batchPauseMinutes ?? 5);
+  const simulateTypingEnabled = delaySettings.simulateTyping !== false;
 
   const updateDelayFields = (next: Partial<DelaySettings>) => {
     const rawMin = next.minDelaySeconds ?? minSec;
@@ -368,6 +369,38 @@ export function DelaySettingsSection({
             </div>
           </div>
 
+          {/* Simulate Human Typing */}
+          <div className="pt-2 border-t border-[var(--wa-border)]">
+            <div className="wa-card-soft p-3 flex items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <span className="text-xs font-semibold text-[var(--wa-ink)] block">
+                  Simulate human typing
+                </span>
+                <span className="text-[11px] text-[var(--wa-ink-muted)] block">
+                  Shows &ldquo;typing…&rdquo; presence for 1–3.5s before sending each message.
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={simulateTypingEnabled}
+                onClick={() => updateDelayFields({ simulateTyping: !simulateTypingEnabled })}
+                className={`w-11 h-6 rounded-full p-0.5 border-2 transition-colors cursor-pointer flex items-center shrink-0 ${
+                  simulateTypingEnabled
+                    ? 'bg-[var(--quart-cta-bg)] border-[var(--quart-cta-bg)] justify-end'
+                    : 'bg-[var(--wa-panel)] border-[var(--wa-border-strong)] justify-start'
+                }`}
+                title={simulateTypingEnabled ? 'Disable simulate typing' : 'Enable simulate typing'}
+              >
+                <span
+                  className={`w-4 h-4 rounded-full shadow-sm transition-transform ${
+                    simulateTypingEnabled ? 'bg-[var(--quart-cta-ink)]' : 'bg-[var(--wa-ink)]'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
           {warningMessage && (
             <div className="p-3 rounded-xl wa-alert-warn text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -422,6 +455,13 @@ export function DelaySettingsSection({
                   {batchPauseEvery > 0 && batchPauseMinutes > 0
                     ? `Pause ${batchPauseMinutes}m / ${batchPauseEvery} msgs`
                     : 'Disabled'}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between py-1.5 border-b border-[var(--wa-border)]">
+                <span className="text-[var(--wa-ink-muted)]">Simulate typing</span>
+                <span className="font-semibold text-[var(--wa-ink)]">
+                  {simulateTypingEnabled ? 'On (1–3.5s)' : 'Off'}
                 </span>
               </div>
 

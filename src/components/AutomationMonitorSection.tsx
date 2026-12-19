@@ -291,7 +291,7 @@ export function AutomationMonitorSection({
             batchPauseMinutes,
           },
           defaultCountryCode: defaultCountryCode || '20',
-          simulateTyping: true,
+          simulateTyping: delaySettings.simulateTyping !== false,
         }),
       });
 
@@ -467,6 +467,7 @@ export function AutomationMonitorSection({
             batchPauseEvery,
             batchPauseMinutes,
           },
+          simulateTyping: delaySettings.simulateTyping !== false,
         }),
       });
       const data = await res.json().catch(() => ({}));

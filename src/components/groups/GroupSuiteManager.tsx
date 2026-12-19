@@ -62,35 +62,35 @@ export function GroupSuiteManager({ onImportToAutomation }: GroupSuiteManagerPro
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
       {/* Sub-Navigation Header Bar for the 4 Group Features */}
-      <div className="glass-panel rounded-2xl p-4 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-xl bg-brand-gradient flex items-center justify-center text-white font-bold shadow-brand-glow">
-            <Users className="w-6 h-6" />
+      <div className="wa-card p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-xl bg-[var(--quart-cta-bg)] text-[var(--quart-cta-ink)] flex items-center justify-center shrink-0">
+              <Users className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-bold text-[var(--wa-ink)] flex items-center gap-2 flex-wrap">
+                <span className="truncate">OpenWA WhatsApp Group Feature Suite</span>
+                <span className="px-2.5 py-0.5 rounded-full bg-[var(--wa-panel-alt)] text-[var(--wa-ink)] text-[11px] border border-[var(--wa-border-strong)] font-mono font-semibold whitespace-nowrap shrink-0">
+                  4-in-1 Toolkit
+                </span>
+              </h2>
+              <p className="text-xs text-[var(--wa-ink-muted)] mt-0.5">
+                Extract group members, auto-join invite links, bulk-add participants, and generate populated groups
+              </p>
+            </div>
           </div>
-          <div>
-            <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              <span>OpenWA WhatsApp Group Feature Suite</span>
-              <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-xs border border-emerald-500/30 font-mono font-semibold">
-                4-in-1 Toolkit
-              </span>
-            </h2>
-            <p className="text-xs text-white/50">
-              Extract group members, auto-join invite links, bulk-add participants, and generate populated groups
-            </p>
-          </div>
-        </div>
 
-        {/* Global Active Session Selector & Sub-Tab Switcher */}
-        <div className="flex items-center gap-2 flex-wrap">
           {/* Active Session Picker */}
-          <div className="flex items-center gap-2 bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] px-3.5 py-1.5 rounded-full">
-            <span className="text-xs text-[var(--wa-ink-muted)]">Session:</span>
+          <div className="flex items-center gap-2 bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] px-3.5 py-1.5 rounded-full shrink-0 self-start sm:self-center">
+            <span className="text-xs text-[var(--wa-ink-muted)] whitespace-nowrap">Session:</span>
             <select
               value={selectedSessionId}
               onChange={(e) => setSelectedSessionId(e.target.value)}
               disabled={loadingSessions}
-              className="bg-transparent text-[var(--wa-ink)] text-xs font-semibold focus:outline-none"
+              className="bg-transparent text-[var(--wa-ink)] text-xs font-semibold max-w-[180px]"
             >
+              {sessions.length === 0 && <option value="">No sessions</option>}
               {sessions.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name} ({s.status})
@@ -98,57 +98,34 @@ export function GroupSuiteManager({ onImportToAutomation }: GroupSuiteManagerPro
               ))}
             </select>
           </div>
+        </div>
 
-          {/* Sub-Tab Selector Buttons */}
-          <div className="flex items-center gap-1.5 p-1 rounded-full bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] flex-wrap">
-            <button
-              onClick={() => setActiveSubTab('extractor')}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded-full transition-colors flex items-center gap-1.5 cursor-pointer ${
-                activeSubTab === 'extractor'
-                  ? 'bg-[#25D366] text-[#111B21] border border-[#111B21] font-semibold'
-                  : 'text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)]'
-              }`}
-            >
-              <Users className="w-3.5 h-3.5" />
-              <span>1. Group Extractor</span>
-            </button>
-
-            <button
-              onClick={() => setActiveSubTab('joiner')}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded-full transition-colors flex items-center gap-1.5 cursor-pointer ${
-                activeSubTab === 'joiner'
-                  ? 'bg-[#25D366] text-[#111B21] border border-[#111B21] font-semibold'
-                  : 'text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)]'
-              }`}
-            >
-              <Link className="w-3.5 h-3.5" />
-              <span>2. Auto Joiner</span>
-            </button>
-
-            <button
-              onClick={() => setActiveSubTab('adder')}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded-full transition-colors flex items-center gap-1.5 cursor-pointer ${
-                activeSubTab === 'adder'
-                  ? 'bg-[#25D366] text-[#111B21] border border-[#111B21] font-semibold'
-                  : 'text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)]'
-              }`}
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>3. Member Adder</span>
-            </button>
-
-            <button
-              onClick={() => setActiveSubTab('generator')}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded-full transition-colors flex items-center gap-1.5 cursor-pointer ${
-                activeSubTab === 'generator'
-                  ? 'bg-[#25D366] text-[#111B21] border border-[#111B21] font-semibold'
-                  : 'text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)]'
-              }`}
-            >
-              <FolderPlus className="w-3.5 h-3.5" />
-              <span>4. Group Generator</span>
-            </button>
-          </div>
+        {/* Clean Single-Row / Grid Sub-Tab Switcher */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-1.5 p-1.5 rounded-2xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)]">
+          {[
+            { id: 'extractor' as const, label: '1. Group Extractor', icon: Users },
+            { id: 'joiner' as const, label: '2. Auto Joiner', icon: Link },
+            { id: 'adder' as const, label: '3. Member Adder', icon: UserPlus },
+            { id: 'generator' as const, label: '4. Group Generator', icon: FolderPlus },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeSubTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveSubTab(tab.id)}
+                className={`px-3 py-2 text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  isActive
+                    ? 'bg-[var(--quart-cta-bg)] text-[var(--quart-cta-ink)] font-semibold shadow-sm'
+                    : 'text-[var(--wa-ink-muted)] hover:text-[var(--wa-ink)] hover:bg-[var(--wa-hover)] font-medium'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 

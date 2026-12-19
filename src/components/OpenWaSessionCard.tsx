@@ -197,23 +197,23 @@ export function OpenWaSessionCard({
     <div className="wa-card p-6 space-y-4 relative overflow-hidden flex flex-col justify-between">
       {/* Session Title & Status Badge */}
       <div className="space-y-3">
-        <div className="flex items-start justify-between gap-3 border-b border-[var(--wa-border)] pb-3">
-          <div>
-            <h3 className="text-base font-semibold text-[var(--wa-ink)] flex items-center gap-2">
-              <span>{session.name}</span>
+        <div className="flex items-start justify-between gap-2 flex-wrap border-b border-[var(--wa-border)] pb-3">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-base font-semibold text-[var(--wa-ink)] flex items-center gap-2 flex-wrap">
+              <span className="truncate max-w-full">{session.name}</span>
               {session.engineLoaded && (
-                <span className="px-2 py-0.5 rounded-full bg-[#E7FCE3] text-[#111B21] text-[10px] border border-[#111B21]/30 font-medium">
+                <span className="px-2 py-0.5 rounded-full bg-[#E7FCE3] text-[#111B21] text-[10px] border border-[#111B21]/30 font-medium whitespace-nowrap shrink-0">
                   Active
                 </span>
               )}
             </h3>
-            <span className="text-[11px] font-mono text-[var(--wa-ink-muted)] block max-w-[220px] truncate">
+            <span className="text-[11px] font-mono text-[var(--wa-ink-muted)] block truncate">
               ID: {session.id}
             </span>
           </div>
 
           <span
-            className={`px-3 py-1 rounded-full text-[11px] border flex items-center gap-1.5 shrink-0 ${badge.className}`}
+            className={`px-2.5 py-1 rounded-full text-[11px] border inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${badge.className}`}
           >
             {badge.icon}
             <span>{badge.label}</span>

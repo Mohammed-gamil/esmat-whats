@@ -17,8 +17,11 @@ import {
   X,
   Shuffle,
   Sparkles,
+  ArrowUp,
+  ArrowDown,
+  Clock,
 } from 'lucide-react';
-import { MessageVariation, CsvParseResult, CsvRow } from '@/types/automation';
+import { MessageVariation, VariationStep, CsvParseResult, CsvRow } from '@/types/automation';
 import {
   validateVariablesAgainstHeaders,
   renderMessageTemplate,
@@ -243,6 +246,48 @@ export function MessageBuilderSection({
 
   const clearImageUrl = () => {
     handleImageUrlChange('');
+  };
+
+  const currentSteps: VariationStep[] = Array.isArray(currentVariation?.steps)
+    ? currentVariation.steps
+    : [];
+
+  const updateCurrentSteps = (nextSteps: VariationStep[]) => {
+    const updated = [...variations];
+    if (updated[activeVariationIndex]) {
+      updated[activeVariationIndex] = {
+        ...updated[activeVariationIndex],
+        steps: nextSteps,
+      };
+      onUpdateVariations(updated);
+    }
+  };
+
+  const handleAddStep = () => {
+    const nextStep: VariationStep = {
+      id: `step_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      content: '',
+      delayBeforeSeconds: 3,
+    };
+    updateCurrentSteps([...currentSteps, nextStep]);
+  };
+
+  const handleUpdateStep = (stepIdx: number, patch: Partial<VariationStep>) => {
+    const next = currentSteps.map((s, i) => (i === stepIdx ? { ...s, ...patch } : s));
+    updateCurrentSteps(next);
+  };
+
+  const handleDeleteStep = (stepIdx: number) => {
+    updateCurrentSteps(currentSteps.filter((_, i) => i !== stepIdx));
+  };
+
+  const handleMoveStep = (stepIdx: number, delta: -1 | 1) => {
+    const targetIdx = stepIdx + delta;
+    if (targetIdx < 0 || targetIdx >= currentSteps.length) return;
+    const next = [...currentSteps];
+    const [moved] = next.splice(stepIdx, 1);
+    next.splice(targetIdx, 0, moved);
+    updateCurrentSteps(next);
   };
 
   React.useEffect(() => {
@@ -544,6 +589,141 @@ export function MessageBuilderSection({
                     Message text is sent as the image caption.
                   </p>
                 </div>
+              </div>
+            )}
+          </div>
+
+          {/* Follow-up Sequence (Ordered Messages) */}
+          <div className="space-y-3 pt-3 border-t border-[var(--wa-border)]">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="space-y-0.5">
+                <label className="text-xs font-semibold text-[var(--wa-ink)] flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-[#1D63FF]" />
+                  <span>Follow-up sequence (ordered messages)</span>
+                </label>
+                <p className="text-[11px] text-[var(--wa-ink-muted)]">
+                  Send extra messages strictly in order after Message 1 (e.g. greeting → offer → image), with simulated typing in between.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleAddStep}
+                className="px-3 py-1.5 rounded-full wa-pill-secondary text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add follow-up message</span>
+              </button>
+            </div>
+
+            {currentSteps.length > 0 && (
+              <div className="space-y-2.5">
+                {currentSteps.map((step, stepIdx) => {
+                  const stepDir: 'rtl' | 'ltr' =
+                    dirMode === 'auto' ? detectTextDirection(step.content || '') : dirMode;
+                  const delayVal = Number.isFinite(Number(step.delayBeforeSeconds))
+                    ? Number(step.delayBeforeSeconds)
+                    : 3;
+
+                  return (
+                    <div
+                      key={step.id}
+                      className="rounded-xl border border-[var(--wa-border-strong)] bg-[var(--wa-panel-alt)] p-3 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--quart-cta-bg)] text-[var(--quart-cta-ink)] text-[10px] font-mono font-semibold whitespace-nowrap">
+                            Message {stepIdx + 2}
+                          </span>
+                          <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--wa-ink-muted)] whitespace-nowrap">
+                            <Clock className="w-3 h-3 text-[#1D63FF]" />
+                            <span>Wait &amp; simulate typing:</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={60}
+                              value={delayVal}
+                              onChange={(e) => {
+                                const parsed = parseInt(e.target.value, 10);
+                                handleUpdateStep(stepIdx, {
+                                  delayBeforeSeconds: Number.isFinite(parsed)
+                                    ? Math.min(Math.max(parsed, 1), 60)
+                                    : 3,
+                                });
+                              }}
+                              className="w-12 px-1.5 py-0.5 rounded-lg bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] text-center text-[11px] font-mono tabular-nums text-[var(--wa-ink)]"
+                            />
+                            <span>sec</span>
+                          </label>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleMoveStep(stepIdx, -1)}
+                            disabled={stepIdx === 0}
+                            className="p-1 rounded-lg border border-[var(--wa-border-strong)] bg-[var(--wa-panel)] text-[var(--wa-ink)] disabled:opacity-30 cursor-pointer hover:bg-[var(--wa-hover)]"
+                            title="Move up"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleMoveStep(stepIdx, 1)}
+                            disabled={stepIdx === currentSteps.length - 1}
+                            className="p-1 rounded-lg border border-[var(--wa-border-strong)] bg-[var(--wa-panel)] text-[var(--wa-ink)] disabled:opacity-30 cursor-pointer hover:bg-[var(--wa-hover)]"
+                            title="Move down"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteStep(stepIdx)}
+                            className="p-1 rounded-lg wa-alert-error cursor-pointer ml-0.5"
+                            title="Delete follow-up step"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <textarea
+                        dir={stepDir}
+                        rows={3}
+                        value={step.content}
+                        onChange={(e) => handleUpdateStep(stepIdx, { content: e.target.value })}
+                        placeholder="Follow-up message text... supports {{variables}} and {Spintax|options}"
+                        className={`w-full bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] rounded-xl p-3 text-xs font-sans text-[var(--wa-ink)] placeholder:text-[var(--wa-ink-muted)] focus:border-[var(--quart-accent)] leading-[1.6] resize-y bidi-plaintext ${
+                          stepDir === 'rtl' ? 'text-right' : 'text-left'
+                        }`}
+                      />
+
+                      <div className="flex items-center gap-2">
+                        <ImagePlus className="w-3.5 h-3.5 text-[#008069] shrink-0" />
+                        <input
+                          type="text"
+                          value={step.imageUrl || ''}
+                          onChange={(e) =>
+                            handleUpdateStep(stepIdx, {
+                              imageUrl: e.target.value || undefined,
+                            })
+                          }
+                          placeholder="Optional image URL for this step (https://...)"
+                          className="flex-1 bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] rounded-xl px-3 py-1.5 text-[11px] text-[var(--wa-ink)] placeholder:text-[var(--wa-ink-muted)] focus:border-[var(--quart-accent)] transition-colors"
+                        />
+                        {step.imageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateStep(stepIdx, { imageUrl: undefined })}
+                            className="p-1.5 rounded-full wa-alert-error cursor-pointer"
+                            title="Remove step image"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
