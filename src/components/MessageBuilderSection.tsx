@@ -98,8 +98,10 @@ export function MessageBuilderSection({
   const [previewRowIndex, setPreviewRowIndex] = useState(0);
   const [spinSeed, setSpinSeed] = useState(0);
   const [selectedText, setSelectedText] = useState('');
+  const [stepSelectedText, setStepSelectedText] = useState<Record<string, string>>({});
   const [dirMode, setDirMode] = useState<'auto' | 'rtl' | 'ltr'>('auto');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const stepTextareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
   const selectVariationIndex = (idx: number) => {
     setActiveVariationIndex(idx);
@@ -288,6 +290,56 @@ export function MessageBuilderSection({
     const [moved] = next.splice(stepIdx, 1);
     next.splice(targetIdx, 0, moved);
     updateCurrentSteps(next);
+  };
+
+  const insertSnippetIntoStep = (stepIdx: number, stepId: string, snippet: string) => {
+    const step = currentSteps[stepIdx];
+    if (!step) return;
+    const el = stepTextareaRefs.current[stepId];
+    const currentText = step.content || '';
+    if (el) {
+      const start = el.selectionStart ?? currentText.length;
+      const end = el.selectionEnd ?? currentText.length;
+      const newText = currentText.slice(0, start) + snippet + currentText.slice(end);
+      const nextCaret = start + snippet.length;
+      handleUpdateStep(stepIdx, { content: newText });
+      setTimeout(() => {
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+      }, 20);
+      return;
+    }
+    handleUpdateStep(stepIdx, { content: currentText + snippet });
+  };
+
+  const wrapStepSelectionInSpintax = (stepIdx: number, stepId: string) => {
+    const step = currentSteps[stepIdx];
+    if (!step) return;
+    const el = stepTextareaRefs.current[stepId];
+    const currentText = step.content || '';
+    if (!el) {
+      insertSnippetIntoStep(stepIdx, stepId, '{Option 1|Option 2}');
+      return;
+    }
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? 0;
+    const rawSelected = currentText.slice(start, end);
+    const core = rawSelected.trim();
+    if (end > start && core.length > 0) {
+      const leading = rawSelected.match(/^\s*/)?.[0] || '';
+      const trailing = rawSelected.match(/\s*$/)?.[0] || '';
+      const wrapped = `${leading}{${core}|}${trailing}`;
+      const newText = currentText.slice(0, start) + wrapped + currentText.slice(end);
+      const caretPos = start + leading.length + 1 + core.length + 1;
+      handleUpdateStep(stepIdx, { content: newText });
+      setStepSelectedText((prev) => ({ ...prev, [stepId]: '' }));
+      setTimeout(() => {
+        el.focus();
+        el.setSelectionRange(caretPos, caretPos);
+      }, 20);
+      return;
+    }
+    insertSnippetIntoStep(stepIdx, stepId, '{Option 1|Option 2}');
   };
 
   React.useEffect(() => {
@@ -687,15 +739,74 @@ export function MessageBuilderSection({
                       </div>
 
                       <textarea
+                        ref={(el) => {
+                          stepTextareaRefs.current[step.id] = el;
+                        }}
                         dir={stepDir}
                         rows={3}
                         value={step.content}
                         onChange={(e) => handleUpdateStep(stepIdx, { content: e.target.value })}
+                        onSelect={(e) => {
+                          const el = e.currentTarget;
+                          const s = el.selectionStart ?? 0;
+                          const en = el.selectionEnd ?? 0;
+                          const val = el.value.slice(s, en);
+                          setStepSelectedText((prev) => ({ ...prev, [step.id]: val }));
+                        }}
+                        onBlur={() =>
+                          setStepSelectedText((prev) => (prev[step.id] ? { ...prev, [step.id]: '' } : prev))
+                        }
                         placeholder="Follow-up message text... supports {{variables}} and {Spintax|options}"
                         className={`w-full bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] rounded-xl p-3 text-xs font-sans text-[var(--wa-ink)] placeholder:text-[var(--wa-ink-muted)] focus:border-[var(--quart-accent)] leading-[1.6] resize-y bidi-plaintext ${
                           stepDir === 'rtl' ? 'text-right' : 'text-left'
                         }`}
                       />
+
+                      {/* Quick Variable & Spintax Toolbar for this follow-up step */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {csvHeaders.map((header) => (
+                          <button
+                            key={header}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => insertSnippetIntoStep(stepIdx, step.id, `{{${header}}}`)}
+                            className="px-2 py-0.5 rounded-full bg-[#E7FFDB] hover:opacity-90 border border-[#B7E4B0] text-[#143322] dark:bg-[#133629] dark:text-[#7CE8A6] dark:border-[#1F5B44] text-[10px] font-mono cursor-pointer bidi-isolate"
+                          >
+                            + &#123;&#123;{header}&#125;&#125;
+                          </button>
+                        ))}
+                        {SPINTAX_PRESETS.map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => insertSnippetIntoStep(stepIdx, step.id, preset.snippet)}
+                            className="px-2 py-0.5 rounded-full wa-pill-secondary text-[10px] font-mono cursor-pointer"
+                            title={`Insert ${preset.snippet}`}
+                          >
+                            + {preset.snippet}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => wrapStepSelectionInSpintax(stepIdx, step.id)}
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-mono cursor-pointer transition-colors ${
+                            (stepSelectedText[step.id] || '').trim().length > 0
+                              ? 'bg-[#1D63FF] text-white border border-[#1D63FF] font-semibold'
+                              : 'wa-pill-secondary'
+                          }`}
+                          title="Select text in this follow-up message and click to wrap in Spintax"
+                        >
+                          {(stepSelectedText[step.id] || '').trim().length > 0
+                            ? `Wrap {${
+                                stepSelectedText[step.id].trim().length > 14
+                                  ? `${stepSelectedText[step.id].trim().slice(0, 14)}…`
+                                  : stepSelectedText[step.id].trim()
+                              }|}`
+                            : '+ {A|B}'}
+                        </button>
+                      </div>
 
                       <div className="flex items-center gap-2">
                         <ImagePlus className="w-3.5 h-3.5 text-[#008069] shrink-0" />
@@ -721,6 +832,27 @@ export function MessageBuilderSection({
                           </button>
                         )}
                       </div>
+                      {step.imageUrl && (
+                        <div className="flex items-start gap-3 p-2.5 rounded-xl wa-card-soft">
+                          <div className="w-12 h-12 rounded-lg overflow-hidden bg-[var(--wa-panel)] border border-[var(--wa-border-strong)] shrink-0 flex items-center justify-center">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={step.imageUrl}
+                              alt={`Message ${stepIdx + 2} preview`}
+                              className="w-full h-full object-cover"
+                              onError={(e) => {
+                                (e.target as HTMLImageElement).style.display = 'none';
+                              }}
+                            />
+                          </div>
+                          <div className="text-[11px] text-[var(--wa-ink)] space-y-0.5 min-w-0">
+                            <p className="font-semibold">Image attached to Message {stepIdx + 2}</p>
+                            <p className="text-[var(--wa-ink-muted)] font-mono text-[10px] truncate max-w-[240px]">
+                              {step.imageUrl}
+                            </p>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}

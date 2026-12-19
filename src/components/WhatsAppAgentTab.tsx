@@ -219,7 +219,7 @@ export function WhatsAppAgentTab() {
         })
           .then((r) => r.json())
           .catch(() => ({ success: false })),
-        fetch('/api/whatsapp/outreach', { cache: 'no-store' })
+        fetch(isInitial ? '/api/whatsapp/outreach?sync=1' : '/api/whatsapp/outreach', { cache: 'no-store' })
           .then((r) => r.json())
           .catch(() => ({ success: false })),
         fetch('/api/whatsapp/settings', { cache: 'no-store' })
@@ -973,13 +973,13 @@ export function WhatsAppAgentTab() {
                           )}
                         </div>
 
-                        <span className="text-[10px] text-white/40 font-mono shrink-0">
+                        <span className="text-[10px] text-[var(--wa-ink-muted)] font-mono shrink-0 tabular-nums">
                           {timeAgo(o.updatedAt)}
                         </span>
                       </div>
 
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs text-white/60 truncate max-w-[215px]">
+                        <p className="text-xs text-[var(--wa-ink-muted)] truncate max-w-[215px]">
                           {lastMsg ? lastMsg.body : o.initialHook || 'No messages yet'}
                         </p>
 
@@ -987,15 +987,15 @@ export function WhatsAppAgentTab() {
                           className={cn(
                             'text-[10px] font-medium px-2 py-0.5 rounded-full capitalize shrink-0 border',
                             o.status === 'qualified' &&
-                              'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+                              'bg-[#E7FFDB] text-[#143322] border-[#B7E4B0] dark:bg-[#133629] dark:text-[#7CE8A6] dark:border-[#1F5B44]',
                             o.status === 'replied' &&
-                              'bg-cyan-500/20 text-cyan-300 border-cyan-500/40',
+                              'bg-[#E0F2FE] text-[#0C4A6E] border-[#BAE6FD] dark:bg-[#0C2D48] dark:text-[#7DD3FC] dark:border-[#1E4B70]',
                             o.status === 'sent' &&
-                              'bg-indigo-500/20 text-indigo-300 border-indigo-500/40',
+                              'bg-[var(--wa-panel-alt)] text-[var(--wa-ink)] border-[var(--wa-border-strong)]',
                             o.status === 'queued' &&
-                              'bg-amber-500/20 text-amber-300 border-amber-500/40',
+                              'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800',
                             o.status === 'closed' &&
-                              'bg-white/5 text-white/40 border-white/10'
+                              'bg-[var(--wa-panel-alt)] text-[var(--wa-ink-muted)] border-[var(--wa-border)]'
                           )}
                         >
                           {o.status}
@@ -1003,19 +1003,19 @@ export function WhatsAppAgentTab() {
                       </div>
 
                       <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
-                        <span className="text-white/45 truncate">{o.contactPhone}</span>
+                        <span className="text-[var(--wa-ink-muted)] truncate tabular-nums">{o.contactPhone}</span>
                         <div className="flex items-center gap-1 shrink-0">
                           {paused ? (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
                               Human
                             </span>
                           ) : (
-                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            <span className="px-1.5 py-0.5 rounded bg-[#E7FFDB] text-[#143322] border border-[#B7E4B0] dark:bg-[#133629] dark:text-[#7CE8A6] dark:border-[#1F5B44]">
                               AI
                             </span>
                           )}
                           {(o.leadScore ?? 0) > 0 && (
-                            <span className="px-1.5 py-0.5 rounded bg-white/5 text-cyan-300 border border-white/10">
+                            <span className="px-1.5 py-0.5 rounded bg-[var(--wa-panel-alt)] text-[var(--wa-ink)] border border-[var(--wa-border-strong)] tabular-nums">
                               {o.leadScore}pt
                             </span>
                           )}

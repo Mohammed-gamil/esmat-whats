@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireValidLicense } from "@/lib/license/guard";
+import { syncChatsFromGateway } from "@/services/openwa-sync-service";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,11 @@ export async function GET(req: NextRequest) {
     if (!lic.valid) return lic.response;
 
     const { searchParams } = new URL(req.url);
+    const forceSync = searchParams.get("sync") === "1";
+    // Pull live chats + inbound replies from OpenWA (throttled every 12s unless ?sync=1).
+    // Automatically updates My Leads response status and Auto-DNC even if a webhook was missed.
+    const syncResult = await syncChatsFromGateway({ force: forceSync }).catch(() => null);
+
     const filter = (searchParams.get("filter") || "").trim().toLowerCase();
     const status = (searchParams.get("status") || "").trim().toLowerCase();
     const tag = (searchParams.get("tag") || "").trim();
@@ -83,7 +89,7 @@ export async function GET(req: NextRequest) {
         leadScore: o.leadScore ?? 0,
       }));
 
-    return NextResponse.json({ success: true, outreaches });
+    return NextResponse.json({ success: true, outreaches, syncResult });
   } catch (error: any) {
     return NextResponse.json(
       { success: false, error: error.message || "Failed to fetch outreaches" },

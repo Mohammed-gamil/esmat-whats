@@ -815,15 +815,55 @@ export class CsvAutomationRunner {
         ? resolveSpintax(item.resolvedMessage)
         : item.resolvedMessage;
 
-      const sendTypingPresence = () => {
+      const sendTypingPresence = (state: 'typing' | 'paused') => {
         if (!this.simulateTyping) return;
         axios
           .post(
             `${targetUrl}/sessions/${encodeURIComponent(activeSessionId!)}/chats/typing`,
-            { chatId: formattedChatId, state: 'composing' },
-            { headers, timeout: 3000 }
+            { chatId: formattedChatId, state },
+            { headers, timeout: 4000 }
           )
-          .catch(() => {});
+          .catch((err) => {
+            console.warn(
+              `[CsvAutomationRunner] Typing presence (${state}) failed:`,
+              err?.response?.data?.message || err?.message || err
+            );
+          });
+      };
+
+      const sleepWithTyping = async (totalMs: number) => {
+        if (totalMs <= 0) return;
+        if (this.simulateTyping) {
+          sendTypingPresence('typing');
+        }
+        const chunkMs = 500;
+        const refreshEveryMs = 3000;
+        let elapsed = 0;
+        let sinceRefresh = 0;
+
+        while (elapsed < totalMs) {
+          if (this.state.status !== 'running') {
+            break;
+          }
+          const sleepMs = Math.min(chunkMs, totalMs - elapsed);
+          await new Promise((resolve) => setTimeout(resolve, sleepMs));
+          elapsed += sleepMs;
+          sinceRefresh += sleepMs;
+
+          if (
+            this.simulateTyping &&
+            elapsed < totalMs &&
+            sinceRefresh >= refreshEveryMs &&
+            this.state.status === 'running'
+          ) {
+            sendTypingPresence('typing');
+            sinceRefresh = 0;
+          }
+        }
+
+        if (this.simulateTyping) {
+          sendTypingPresence('paused');
+        }
       };
 
       const dispatchOneStep = async (
@@ -837,14 +877,12 @@ export class CsvAutomationRunner {
           if (typingSimulated) return;
           typingSimulated = true;
           if (isFollowUp) {
-            if (this.simulateTyping) sendTypingPresence();
             if (waitMs > 0) {
-              await new Promise((resolve) => setTimeout(resolve, waitMs));
+              await sleepWithTyping(waitMs);
             }
           } else if (this.simulateTyping) {
-            sendTypingPresence();
-            const typingMs = Math.min(Math.max((stepText.length || 10) * 35, 1000), 3500);
-            await new Promise((resolve) => setTimeout(resolve, typingMs));
+            const typingMs = Math.min(Math.max((stepText.length || 10) * 35, 1200), 4000);
+            await sleepWithTyping(typingMs);
           }
         };
 

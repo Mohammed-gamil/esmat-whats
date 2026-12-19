@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { syncChatsFromGateway } from '@/services/openwa-sync-service';
 import {
   DEFAULT_OPT_OUT_KEYWORDS,
   getBestTimeToSendInsights,
@@ -12,6 +13,8 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   try {
     const sp = req.nextUrl.searchParams;
+    // Keep My Leads response status in sync with OpenWA (throttled to every 12s)
+    await syncChatsFromGateway({ force: sp.get('sync') === '1' }).catch(() => null);
     const campaignId = sp.get('campaignId') || undefined;
     const responseStatus = (sp.get('responseStatus') as 'all' | 'responded' | 'no_response') || 'all';
     const replySpeedClass = (sp.get('replySpeedClass') as 'all' | 'fast' | 'normal' | 'slow') || 'all';
