@@ -996,7 +996,10 @@ function killProcessTree(pid) {
   }
 }
 
+let hasCleanedUp = false;
 function cleanupChildProcesses() {
+  if (hasCleanedUp) return;
+  hasCleanedUp = true;
   console.log('[App] Cleaning up backend processes...');
   if (licenseHeartbeatTimer) { clearInterval(licenseHeartbeatTimer); licenseHeartbeatTimer = null; }
   if (memoryHygieneTimer) { clearInterval(memoryHygieneTimer); memoryHygieneTimer = null; }
@@ -1010,7 +1013,14 @@ function cleanupChildProcesses() {
     } catch { /* ignore */ }
     powerSaveBlockerId = null;
   }
-  if (notificationServer) { try { notificationServer.close(); } catch { /* ignore */ } }
+  if (notificationServer) {
+    try { notificationServer.close(); } catch { /* ignore */ }
+    notificationServer = null;
+  }
+  if (tray) {
+    try { tray.destroy(); } catch { /* ignore */ }
+    tray = null;
+  }
   if (backendProcess?.pid) { killProcessTree(backendProcess.pid); backendProcess = null; }
   if (openwaProcess?.pid) { killProcessTree(openwaProcess.pid); openwaProcess = null; }
 }
@@ -1124,6 +1134,10 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => { isQuitting = true; cleanupChildProcesses(); });
+app.on('will-quit', () => { isQuitting = true; cleanupChildProcesses(); });
+process.on('SIGINT', () => { isQuitting = true; cleanupChildProcesses(); process.exit(0); });
+process.on('SIGTERM', () => { isQuitting = true; cleanupChildProcesses(); process.exit(0); });
+process.on('exit', () => { cleanupChildProcesses(); });
 app.on('window-all-closed', () => { /* stay alive in tray */ });
 app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0) createWindow(resolvedAppPort);
