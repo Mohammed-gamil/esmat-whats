@@ -29,6 +29,8 @@ interface DelaySettingsSectionProps {
   onRefreshSessions?: () => void;
   selectedSessionId: string;
   onChangeSessionId: (sessionId: string) => void;
+  selectedSessionIds?: string[];
+  onChangeSessionIds?: (sessionIds: string[]) => void;
   defaultCountryCode: string;
   onChangeCountryCode: (code: string) => void;
   scheduledAt: string;
@@ -57,6 +59,8 @@ export function DelaySettingsSection({
   onRefreshSessions,
   selectedSessionId,
   onChangeSessionId,
+  selectedSessionIds = [],
+  onChangeSessionIds,
   defaultCountryCode,
   onChangeCountryCode,
   scheduledAt,
@@ -176,11 +180,23 @@ export function DelaySettingsSection({
           </div>
 
           <select
-            value={selectedSessionId}
-            onChange={(e) => onChangeSessionId(e.target.value)}
+            value={selectedSessionIds.length > 1 ? '__multi__' : selectedSessionId}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === '__multi__') return;
+              onChangeSessionId(val);
+              if (onChangeSessionIds) {
+                onChangeSessionIds(val ? [val] : []);
+              }
+            }}
             className="w-full bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] text-[var(--wa-ink)] text-xs rounded-xl px-3 py-2 focus:border-[var(--quart-accent)]"
           >
             <option value="">Auto-pick first connected session</option>
+            {selectedSessionIds.length > 1 && (
+              <option value="__multi__">
+                Round-robin across {selectedSessionIds.length} selected sessions
+              </option>
+            )}
             {sessions.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name} ({s.phone || s.status}) — {isSessionConnected(s.status) ? 'Ready' : s.status}
@@ -188,8 +204,61 @@ export function DelaySettingsSection({
             ))}
           </select>
 
+          {/* Multi-session round-robin selector pills */}
+          {onChangeSessionIds && sessions.filter((s) => isSessionConnected(s.status)).length > 1 && (
+            <div className="space-y-1.5 pt-1">
+              <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--wa-ink-muted)]">
+                <span className="font-medium">Distribute across sessions (anti-ban round-robin):</span>
+                {selectedSessionIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeSessionIds([]);
+                      onChangeSessionId('');
+                    }}
+                    className="underline hover:text-[var(--wa-ink)] cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {sessions
+                  .filter((s) => isSessionConnected(s.status))
+                  .map((s) => {
+                    const active = selectedSessionIds.includes(s.id);
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => {
+                          const next = active
+                            ? selectedSessionIds.filter((id) => id !== s.id)
+                            : [...selectedSessionIds, s.id];
+                          onChangeSessionIds(next);
+                          onChangeSessionId(next.length === 1 ? next[0] : '');
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-medium border cursor-pointer transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-[var(--quart-cta-bg)] text-[var(--quart-cta-ink)] border-[var(--quart-cta-bg)] font-semibold'
+                            : 'bg-[var(--wa-panel)] text-[var(--wa-ink-muted)] border-[var(--wa-border-strong)] hover:text-[var(--wa-ink)]'
+                        }`}
+                      >
+                        {active ? '✓ ' : '+ '}
+                        {s.name || s.phone || s.id.slice(0, 8)}
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+
           <p className="text-[11px] text-[var(--wa-ink-muted)]">
-            {selectedSessionId
+            {selectedSessionIds.length > 1
+              ? `Distributing round-robin across ${selectedSessionIds.length} sessions (~${Math.ceil(
+                  totalRecipients / selectedSessionIds.length
+                )} msg/session)`
+              : selectedSessionId
               ? selectedSessionObj
                 ? isSessionConnected(selectedSessionObj.status)
                   ? `Selected: ${selectedSessionObj.name} (${selectedSessionObj.phone || 'Connected'})`

@@ -43,6 +43,7 @@ interface AutomationMonitorSectionProps {
   variations: MessageVariation[];
   delaySettings: DelaySettings;
   selectedSessionId?: string;
+  selectedSessionIds?: string[];
   defaultCountryCode?: string;
   scheduledAt?: string;
   campaignName?: string;
@@ -57,6 +58,7 @@ export function AutomationMonitorSection({
   variations,
   delaySettings,
   selectedSessionId = '',
+  selectedSessionIds = [],
   defaultCountryCode = '20',
   scheduledAt = '',
   campaignName,
@@ -276,6 +278,7 @@ export function AutomationMonitorSection({
           queue,
           campaignName: campaignName || parseResult?.filename || undefined,
           sessionId: selectedSessionId || undefined,
+          sessionIds: selectedSessionIds.length > 0 ? selectedSessionIds : undefined,
           scheduledAt: scheduledIso,
           minDelaySeconds: minDelaySec,
           maxDelaySeconds: maxDelaySec,

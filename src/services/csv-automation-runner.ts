@@ -46,6 +46,7 @@ interface PersistedCampaignPayload extends AutomationExecutionState {
 
 export interface StartRunnerOptions {
   sessionId?: string;
+  sessionIds?: string[];
   scheduledAt?: string;
   campaignName?: string;
 }
@@ -82,6 +83,8 @@ export class CsvAutomationRunner {
   private defaultCountryCode: string = '20';
   private simulateTyping: boolean = true;
   private sessionId?: string;
+  private sessionIds: string[] = [];
+  private sessionRoundRobinCursor = 0;
   private scheduledAt?: string;
   private campaignName?: string;
 
@@ -783,8 +786,26 @@ export class CsvAutomationRunner {
 
       const sessions = Array.isArray(listRes?.data) ? listRes.data : [];
       let activeSessionId: string | null = null;
+      let activeSessionLabel: string | undefined;
 
-      if (this.sessionId) {
+      if (this.sessionIds.length > 0) {
+        const wanted = new Set(this.sessionIds);
+        const connectedPool = sessions.filter(
+          (s: any) =>
+            isSessionConnected(s) && (wanted.has(s.id) || (s.name && wanted.has(s.name)))
+        );
+        if (connectedPool.length === 0) {
+          return {
+            success: false,
+            errorCode: 'SESSION_DISCONNECTED',
+            error: `None of the selected WhatsApp sessions (${this.sessionIds.join(', ')}) are currently connected.`,
+          };
+        }
+        const chosen = connectedPool[this.sessionRoundRobinCursor % connectedPool.length];
+        this.sessionRoundRobinCursor = (this.sessionRoundRobinCursor + 1) % 1_000_000;
+        activeSessionId = chosen.id;
+        activeSessionLabel = chosen.name || chosen.phone || chosen.id;
+      } else if (this.sessionId) {
         const chosen = sessions.find(
           (s: any) => s.id === this.sessionId || s.name === this.sessionId
         );
@@ -796,9 +817,11 @@ export class CsvAutomationRunner {
           };
         }
         activeSessionId = chosen.id;
+        activeSessionLabel = chosen.name || chosen.phone || chosen.id;
       } else {
         const readySess = sessions.find((s: any) => isSessionConnected(s));
         activeSessionId = readySess?.id || null;
+        activeSessionLabel = readySess ? readySess.name || readySess.phone || readySess.id : undefined;
       }
 
       if (!activeSessionId) {
@@ -809,6 +832,9 @@ export class CsvAutomationRunner {
             'No connected/WORKING WhatsApp session on Gateway. Please connect a session before sending.',
         };
       }
+
+      item.sessionId = activeSessionId;
+      item.sessionLabel = activeSessionLabel;
 
       const formattedChatId = `${cleanPhone}@c.us`;
       const messageText = hasSpintax(item.resolvedMessage)
@@ -1068,7 +1094,17 @@ export class CsvAutomationRunner {
     this.delaySettings = this.sanitizeDelaySettings(delaySettings);
     this.defaultCountryCode = defaultCountryCode || '20';
     this.simulateTyping = simulateTyping;
-    this.sessionId = options?.sessionId ? String(options.sessionId).trim() : undefined;
+    const normalizedIds = Array.isArray(options?.sessionIds)
+      ? Array.from(new Set(options!.sessionIds.map((id) => String(id).trim()).filter(Boolean)))
+      : [];
+    this.sessionIds = normalizedIds;
+    this.sessionId =
+      normalizedIds.length === 1
+        ? normalizedIds[0]
+        : options?.sessionId
+        ? String(options.sessionId).trim()
+        : undefined;
+    this.sessionRoundRobinCursor = 0;
     this.campaignName = options?.campaignName ? String(options.campaignName).trim() : undefined;
 
     const scheduledMs =
@@ -1104,6 +1140,7 @@ export class CsvAutomationRunner {
       campaignId,
       campaignName: this.campaignName,
       sessionId: this.sessionId,
+      sessionIds: this.sessionIds.length > 0 ? this.sessionIds : undefined,
       scheduledAt: this.scheduledAt,
       startedAt: isFutureSchedule ? undefined : new Date().toISOString(),
     };

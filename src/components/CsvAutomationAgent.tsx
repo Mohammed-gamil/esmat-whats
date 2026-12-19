@@ -129,6 +129,7 @@ export function CsvAutomationAgent({
   const [sessions, setSessions] = useState<OpenWaSessionDto[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState<boolean>(false);
   const [selectedSessionId, setSelectedSessionId] = useState<string>('');
+  const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([]);
   const [defaultCountryCode, setDefaultCountryCode] = useState<string>('20');
   const [countryDetection, setCountryDetection] = useState<ListCountryDetectionResult | null>(null);
   const [scheduledAt, setScheduledAt] = useState<string>('');
@@ -206,6 +207,9 @@ export function CsvAutomationAgent({
       if (savedCampaignOpts) {
         const opts = JSON.parse(savedCampaignOpts);
         if (typeof opts.selectedSessionId === 'string') setSelectedSessionId(opts.selectedSessionId);
+        if (Array.isArray(opts.selectedSessionIds)) {
+          setSelectedSessionIds(opts.selectedSessionIds.map((id: any) => String(id)).filter(Boolean));
+        }
         if (typeof opts.defaultCountryCode === 'string' && opts.defaultCountryCode) {
           savedCountryCode = opts.defaultCountryCode;
           setDefaultCountryCode(opts.defaultCountryCode);
@@ -257,11 +261,11 @@ export function CsvAutomationAgent({
       try {
         localStorage.setItem(
           'whatsapp_agent_campaign_options',
-          JSON.stringify({ selectedSessionId, defaultCountryCode })
+          JSON.stringify({ selectedSessionId, selectedSessionIds, defaultCountryCode })
         );
       } catch {}
     }
-  }, [isMounted, selectedSessionId, defaultCountryCode]);
+  }, [isMounted, selectedSessionId, selectedSessionIds, defaultCountryCode]);
 
   const [insertedVarSignal, setInsertedVarSignal] = useState<{
     varName: string;
@@ -796,6 +800,8 @@ export function CsvAutomationAgent({
               onRefreshSessions={fetchSessions}
               selectedSessionId={selectedSessionId}
               onChangeSessionId={setSelectedSessionId}
+              selectedSessionIds={selectedSessionIds}
+              onChangeSessionIds={setSelectedSessionIds}
               defaultCountryCode={defaultCountryCode}
               onChangeCountryCode={setDefaultCountryCode}
               scheduledAt={scheduledAt}
@@ -810,6 +816,7 @@ export function CsvAutomationAgent({
               variations={variations}
               delaySettings={delaySettings}
               selectedSessionId={selectedSessionId}
+              selectedSessionIds={selectedSessionIds}
               defaultCountryCode={defaultCountryCode}
               scheduledAt={scheduledAt}
               campaignName={resolvedCampaignName}

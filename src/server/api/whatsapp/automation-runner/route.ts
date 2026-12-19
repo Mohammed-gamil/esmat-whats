@@ -48,11 +48,12 @@ export async function GET(req: NextRequest) {
 
     const format = (req.nextUrl.searchParams.get('format') || 'json').toLowerCase();
     if (format === 'csv') {
-      const header = 'recipient,status,variation,sentAt,messageId,errorCode,error,messagePreview';
+      const header = 'recipient,status,session,variation,sentAt,messageId,errorCode,error,messagePreview';
       const rows = (data.state.queue || []).map((item) =>
         [
           escapeCsvCell(item.recipientContact),
           escapeCsvCell(item.status),
+          escapeCsvCell(item.sessionLabel || item.sessionId || ''),
           escapeCsvCell(item.assignedVariation?.title || ''),
           escapeCsvCell(item.sentAt || ''),
           escapeCsvCell(item.messageId || ''),
@@ -93,6 +94,7 @@ export async function POST(req: NextRequest) {
       simulateTyping,
       recipientId,
       sessionId,
+      sessionIds,
       scheduledAt,
       campaignName,
       savedId,
@@ -116,6 +118,9 @@ export async function POST(req: NextRequest) {
         simulateTyping !== false,
         {
           sessionId: sessionId ? String(sessionId).trim() : undefined,
+          sessionIds: Array.isArray(sessionIds)
+            ? sessionIds.map((s: any) => String(s).trim()).filter(Boolean)
+            : undefined,
           scheduledAt: scheduledAt ? String(scheduledAt).trim() : undefined,
           campaignName: campaignName ? String(campaignName).trim() : undefined,
         }

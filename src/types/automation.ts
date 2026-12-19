@@ -82,6 +82,8 @@ export interface RecipientQueueItem {
   status: 'queued' | 'sending' | 'sent' | 'failed' | 'skipped' | 'skipped_dnc';
   sentAt?: string;
   messageId?: string; // WhatsApp Message ID from OpenWA / Baileys socket
+  sessionId?: string; // Which OpenWA session dispatched this message
+  sessionLabel?: string; // Human-readable session name/phone
   error?: string;
   errorCode?: string;
 }
@@ -111,6 +113,7 @@ export interface AutomationExecutionState {
   campaignId?: string;
   campaignName?: string;
   sessionId?: string;
+  sessionIds?: string[]; // Selected sessions for round-robin campaign distribution
   scheduledAt?: string;
   startedAt?: string;
   completedAt?: string;
