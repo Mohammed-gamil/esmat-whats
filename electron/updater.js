@@ -1,5 +1,5 @@
-// License-Server-Driven Auto-Updater (direct installer download + SHA-256 verification)
-const { app, ipcMain } = require('electron');
+// License-Server-Driven Auto-Updater (direct installer download + SHA-256 & PE verification)
+const { app, ipcMain, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -89,7 +89,7 @@ function downloadFileWithRedirects(targetUrl, destPath, onProgress, redirectsLef
 
       res.pipe(file);
       file.on('finish', () => {
-        file.close(() => resolve({ filePath: destPath, sha256: hash.digest('hex') }));
+        file.close(() => resolve({ filePath: destPath, sha256: hash.digest('hex'), received, total }));
       });
       file.on('error', (err) => {
         fs.rmSync(destPath, { force: true });
@@ -132,6 +132,30 @@ async function checkForUpdates() {
   }
 }
 
+function isValidWindowsExecutable(filePath) {
+  try {
+    const stat = fs.statSync(filePath);
+    if (stat.size < 1024 * 1024) return false;
+    const fd = fs.openSync(filePath, 'r');
+    const header = Buffer.alloc(2);
+    const bytesRead = fs.readSync(fd, header, 0, 2, 0);
+    fs.closeSync(fd);
+    return bytesRead === 2 && header[0] === 0x4d && header[1] === 0x5a; // 'MZ'
+  } catch {
+    return false;
+  }
+}
+
+function getUpdatesDir() {
+  try {
+    const dir = path.join(app.getPath('userData'), 'updates');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  } catch {
+    return os.tmpdir();
+  }
+}
+
 async function downloadUpdate() {
   if (isDownloading) return;
   if (!latestManifest?.downloadUrl) {
@@ -140,17 +164,29 @@ async function downloadUpdate() {
 
   isDownloading = true;
   const version = String(latestManifest.latestVersion || 'latest').replace(/[^a-zA-Z0-9._-]/g, '');
-  const destPath = path.join(os.tmpdir(), `whatsapp-agent-update-${version}.exe`);
+  const destPath = path.join(getUpdatesDir(), `Whats-Flow-Update-${version}.exe`);
+  const partPath = `${destPath}.part`;
   sendStatus('downloading', { version, percent: 0 });
 
   try {
-    const { sha256 } = await downloadFileWithRedirects(latestManifest.downloadUrl, destPath, (percent) => {
+    try { fs.rmSync(partPath, { force: true }); } catch {}
+    const { sha256, received, total } = await downloadFileWithRedirects(latestManifest.downloadUrl, partPath, (percent) => {
       sendStatus('downloading', { version, percent });
     });
 
+    if (total > 0 && received < total) {
+      fs.rmSync(partPath, { force: true });
+      downloadedInstallerPath = null;
+      sendStatus('error', {
+        version,
+        error: `Update download was incomplete (${received} / ${total} bytes). Please try again.`,
+      });
+      return;
+    }
+
     const expectedSha = String(latestManifest.sha256 || '').trim().toLowerCase();
     if (expectedSha && expectedSha.length === 64 && sha256.toLowerCase() !== expectedSha) {
-      fs.rmSync(destPath, { force: true });
+      fs.rmSync(partPath, { force: true });
       downloadedInstallerPath = null;
       sendStatus('error', {
         version,
@@ -159,6 +195,19 @@ async function downloadUpdate() {
       return;
     }
 
+    if (process.platform === 'win32' && !isValidWindowsExecutable(partPath)) {
+      fs.rmSync(partPath, { force: true });
+      downloadedInstallerPath = null;
+      sendStatus('error', {
+        version,
+        error: 'Downloaded update file is not a valid Windows installer. Please download it directly from GitHub Releases.',
+      });
+      return;
+    }
+
+    try { fs.rmSync(destPath, { force: true }); } catch {}
+    fs.renameSync(partPath, destPath);
+
     downloadedInstallerPath = destPath;
     sendStatus('downloaded', {
       version,
@@ -166,9 +215,58 @@ async function downloadUpdate() {
       forceUpdate: compareSemver(latestManifest.minRequiredVersion || '1.0.0', app.getVersion()) > 0,
     });
   } catch (err) {
+    try { fs.rmSync(partPath, { force: true }); } catch {}
     sendStatus('error', { version, error: err?.message || 'Update download failed.' });
   } finally {
     isDownloading = false;
+  }
+}
+
+async function launchInstallerAndQuit(installerPath) {
+  if (!installerPath || !fs.existsSync(installerPath)) {
+    sendStatus('error', { error: 'Installer not downloaded yet.' });
+    return;
+  }
+
+  if (process.platform === 'win32' && !isValidWindowsExecutable(installerPath)) {
+    try { fs.rmSync(installerPath, { force: true }); } catch {}
+    downloadedInstallerPath = null;
+    sendStatus('error', {
+      error: 'The downloaded installer appears corrupt or blocked. Please download the latest setup directly from GitHub Releases.',
+    });
+    return;
+  }
+
+  try {
+    if (process.platform === 'win32') {
+      // shell.openPath uses ShellExecuteW — avoids spawn UNKNOWN with SmartScreen/MOTW/elevation
+      const shellErr = await shell.openPath(installerPath);
+      if (shellErr) {
+        console.warn('[updater] shell.openPath returned:', shellErr);
+        // Fallback: reveal file in Explorer so user can run it directly
+        shell.showItemInFolder(installerPath);
+        sendStatus('error', {
+          error: `Could not auto-launch installer (${shellErr}). We opened its folder — please double-click it to finish updating.`,
+        });
+        return;
+      }
+      setTimeout(() => { app.quit(); }, 800);
+      return;
+    }
+
+    const child = spawn(installerPath, [], { detached: true, stdio: 'ignore' });
+    child.on('error', (err) => {
+      console.error('[updater] spawn error:', err?.message || err);
+      sendStatus('error', { error: `Failed to launch installer: ${err?.message || 'Unknown error'}` });
+    });
+    child.unref();
+    setTimeout(() => { app.quit(); }, 600);
+  } catch (err) {
+    console.error('[updater] launchInstallerAndQuit error:', err?.message || err);
+    try { shell.showItemInFolder(installerPath); } catch {}
+    sendStatus('error', {
+      error: `Failed to launch installer (${err?.message || 'UNKNOWN'}). The installer folder has been opened so you can run it manually.`,
+    });
   }
 }
 
@@ -181,14 +279,7 @@ function initAutoUpdater(mainWindow) {
 
   ipcMain.on('check-for-updates', () => { void checkForUpdates(); });
   ipcMain.on('download-update', () => { void downloadUpdate(); });
-  ipcMain.on('install-update', () => {
-    if (downloadedInstallerPath && fs.existsSync(downloadedInstallerPath)) {
-      spawn(downloadedInstallerPath, [], { detached: true, stdio: 'ignore' }).unref();
-      app.quit();
-    } else {
-      sendStatus('error', { error: 'Installer not downloaded yet.' });
-    }
-  });
+  ipcMain.on('install-update', () => { void launchInstallerAndQuit(downloadedInstallerPath); });
 
   if (app.isPackaged) {
     setTimeout(() => { void checkForUpdates(); }, 5000);
