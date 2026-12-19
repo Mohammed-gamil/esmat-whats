@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { encryptSecret, isMaskedPlaceholder, maskSecret } from '@/lib/crypto-vault';
 import { LLM_PROVIDER_PRESETS } from '@/lib/llm-client';
 import { requireValidLicense } from '@/lib/license/guard';
+import { getAutoReactConfig, saveAutoReactConfig } from '@/lib/auto-react-store';
 
 export const dynamic = 'force-dynamic';
 
@@ -56,11 +57,22 @@ const UpdateSchema = z.object({
   batchPauseMinutes: z.number().int().min(0).max(120).optional(),
   defaultCountryCode: z.string().max(10).optional(),
   dailySentCount: z.number().int().min(0).max(100000).optional(),
+  autoReactEnabled: z.boolean().optional(),
+  autoReactRules: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        keyword: z.string().max(200),
+        emoji: z.string().max(32),
+        enabled: z.boolean().optional(),
+      })
+    )
+    .optional(),
 });
 
 export async function GET() {
   try {
-    const [sys, wa] = await Promise.all([
+    const [sys, wa, autoReact] = await Promise.all([
       prisma.systemSetting.upsert({
         where: { id: 'default' },
         update: {},
@@ -71,6 +83,7 @@ export async function GET() {
         update: {},
         create: { id: 'default' },
       }),
+      getAutoReactConfig(),
     ]);
 
     let faqRules = [];
@@ -124,6 +137,8 @@ export async function GET() {
         dailySentDate: sys.dailySentDate,
         totalTokensUsed: sys.totalTokensUsed,
         totalRepliesSent: sys.totalRepliesSent,
+        autoReactEnabled: autoReact.enabled,
+        autoReactRules: autoReact.rules,
       },
     });
   } catch (error: any) {
@@ -239,6 +254,22 @@ export async function POST(req: NextRequest) {
         where: { id: 'default' },
         update: waUpdate,
         create: { id: 'default', ...waUpdate },
+      });
+    }
+
+    if (data.autoReactEnabled !== undefined || data.autoReactRules !== undefined) {
+      const currentAutoReact = await getAutoReactConfig();
+      await saveAutoReactConfig({
+        enabled: data.autoReactEnabled ?? currentAutoReact.enabled,
+        rules:
+          data.autoReactRules !== undefined
+            ? data.autoReactRules.map((r, idx) => ({
+                id: r.id || `rule_${Date.now()}_${idx}`,
+                keyword: r.keyword,
+                emoji: r.emoji,
+                enabled: r.enabled !== false,
+              }))
+            : currentAutoReact.rules,
       });
     }
 

@@ -18,6 +18,8 @@ import { enforceDailyMessageQuota, enforceFeatureEntitlement, incrementDailySent
 import { isDnc } from "@/lib/dnc-store";
 import { checkAndApplyAutoDnc, recordInboundLeadReply } from "@/lib/lead-profile-store";
 import { trackContactReach, trackEvent } from "@/lib/telemetry";
+import { sendAutoReactionIfMatched } from "@/lib/auto-react-store";
+import { WhatsAppService } from "@/services/whatsapp-service";
 
 async function findOutreachByPhone(phoneOrJid: string, digits: string) {
   const exactCandidates = Array.from(
@@ -250,6 +252,31 @@ export class ProcessInboundWebhookUseCase {
         waMessageId: waMessageId || undefined,
       },
     });
+
+    // Fire-and-forget keyword auto-reaction emoji via OpenWA
+    if (waMessageId) {
+      void (async () => {
+        try {
+          const waSettings = await WhatsAppService.getSettings();
+          const base = WhatsAppService.getEffectiveGatewayUrl(waSettings.gatewayUrl);
+          const apiKey = WhatsAppService.getOpenWaApiKey(waSettings.apiKey);
+          const headers = WhatsAppService.getHeaders(apiKey);
+          const rawSessionId = String(payload.sessionId || payload.session || outreach.session?.sessionId || "");
+          if (!rawSessionId) return;
+          const sessionUuid = await WhatsAppService.resolveSessionUuid(rawSessionId, base, headers).catch(() => rawSessionId);
+          await sendAutoReactionIfMatched({
+            sessionUuid,
+            chatId: fromJid.includes("@") ? fromJid : `${digits}@c.us`,
+            messageId: waMessageId,
+            body,
+            gatewayUrl: base,
+            headers,
+          });
+        } catch {
+          // best-effort reaction
+        }
+      })();
+    }
 
     const prevMeta = await getChatMeta(outreach.contactPhone);
     await recordChatMessage(

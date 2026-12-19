@@ -34,6 +34,15 @@ interface FaqRule {
   attachmentUrl?: string;
 }
 
+interface AutoReactRuleItem {
+  id: string;
+  keyword: string;
+  emoji: string;
+  enabled: boolean;
+}
+
+const QUICK_REACTION_EMOJIS = ['👍', '🔥', '❤️', '🙏', '✅', '💬', '🎉', '⭐'];
+
 interface ProviderPreset {
   id: string;
   label: string;
@@ -93,6 +102,8 @@ export function AiAutoReplySettings() {
   const [outsideHoursMessage, setOutsideHoursMessage] = useState('');
   const [handoverKeywords, setHandoverKeywords] = useState('agent,human,support,موظف,خدمة العملاء,بشري');
   const [faqRules, setFaqRules] = useState<FaqRule[]>([]);
+  const [autoReactEnabled, setAutoReactEnabled] = useState(false);
+  const [autoReactRules, setAutoReactRules] = useState<AutoReactRuleItem[]>([]);
   const [dailySendLimit, setDailySendLimit] = useState(250);
   const [hourlySendLimit, setHourlySendLimit] = useState(45);
   const [batchPauseEvery, setBatchPauseEvery] = useState(25);
@@ -174,6 +185,17 @@ export function AiAutoReplySettings() {
         setDailySentCount(s.dailySentCount ?? 0);
         setTotalTokensUsed(s.totalTokensUsed || 0);
         setTotalRepliesSent(s.totalRepliesSent || 0);
+        setAutoReactEnabled(Boolean(s.autoReactEnabled));
+        setAutoReactRules(
+          Array.isArray(s.autoReactRules)
+            ? s.autoReactRules.map((r: any, idx: number) => ({
+                id: String(r.id || `react-${idx}`),
+                keyword: String(r.keyword || ''),
+                emoji: String(r.emoji || '👍'),
+                enabled: r.enabled !== false,
+              }))
+            : []
+        );
       }
     } finally {
       setLoading(false);
@@ -225,6 +247,15 @@ export function AiAutoReplySettings() {
           activeHoursEnd,
           outsideHoursMessage,
           handoverKeywords,
+          autoReactEnabled,
+          autoReactRules: autoReactRules
+            .map((r) => ({
+              id: r.id,
+              keyword: r.keyword.trim(),
+              emoji: r.emoji.trim(),
+              enabled: r.enabled,
+            }))
+            .filter((r) => r.keyword && r.emoji),
           dailySendLimit: Number(dailySendLimit),
           hourlySendLimit: Number(hourlySendLimit),
           batchPauseEvery: Number(batchPauseEvery),
@@ -1002,6 +1033,120 @@ export function AiAutoReplySettings() {
                   </div>
                 </div>
               ))}
+            </div>
+          </section>
+
+          {/* 4. Auto-React Emoji Rules (powered by OpenWA v0.40 reactions) */}
+          <section className="wa-card p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold text-[var(--wa-ink)] flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#1D63FF]" />
+                  <span>4. Auto-React Emoji Rules</span>
+                </h3>
+                <p className="text-xs text-[var(--wa-ink-muted)]">
+                  When an incoming message contains a keyword (Arabic or English), the agent automatically reacts with your chosen emoji.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoReactEnabled}
+                onClick={() => setAutoReactEnabled((v) => !v)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  autoReactEnabled
+                    ? 'bg-[var(--quart-cta-bg)] text-[var(--quart-cta-ink)] border-[var(--quart-cta-bg)]'
+                    : 'bg-[var(--wa-panel-alt)] text-[var(--wa-ink-muted)] border-[var(--wa-border-strong)] hover:text-[var(--wa-ink)]'
+                }`}
+              >
+                {autoReactEnabled ? '● Enabled' : 'Off'}
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {autoReactRules.map((rule, idx) => (
+                <div
+                  key={rule.id}
+                  className="p-3 rounded-xl bg-[var(--wa-panel-alt)] border border-[var(--wa-border-strong)] space-y-2"
+                >
+                  <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={rule.enabled}
+                      onChange={(e) =>
+                        setAutoReactRules((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, enabled: e.target.checked } : r))
+                        )
+                      }
+                      className="rounded cursor-pointer shrink-0"
+                      title="Enable/disable rule"
+                    />
+                    <input
+                      dir="auto"
+                      value={rule.keyword}
+                      onChange={(e) =>
+                        setAutoReactRules((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, keyword: e.target.value } : r))
+                        )
+                      }
+                      placeholder="thanks, شكرا, تسلم (comma-separated)"
+                      className="flex-1 min-w-[160px] bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] rounded-lg px-2.5 py-1.5 text-xs text-[var(--wa-ink)] placeholder:text-[var(--wa-ink-muted)]"
+                    />
+                    <input
+                      value={rule.emoji}
+                      onChange={(e) =>
+                        setAutoReactRules((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, emoji: e.target.value.slice(0, 8) } : r))
+                        )
+                      }
+                      className="w-12 text-center bg-[var(--wa-input-bg)] border border-[var(--wa-border-strong)] rounded-lg px-1.5 py-1 text-base"
+                      title="Emoji to react with"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setAutoReactRules((prev) => prev.filter((_, i) => i !== idx))}
+                      className="p-1.5 rounded-lg wa-alert-error cursor-pointer shrink-0"
+                      title="Delete emoji rule"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1 flex-wrap pl-6">
+                    {QUICK_REACTION_EMOJIS.map((em) => (
+                      <button
+                        key={em}
+                        type="button"
+                        onClick={() =>
+                          setAutoReactRules((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, emoji: em } : r))
+                          )
+                        }
+                        className={`w-7 h-7 rounded-lg text-sm flex items-center justify-center border cursor-pointer transition-colors ${
+                          rule.emoji === em
+                            ? 'bg-[var(--quart-cta-bg)] border-[var(--quart-cta-bg)]'
+                            : 'bg-[var(--wa-panel)] border-[var(--wa-border)] hover:bg-[var(--wa-hover)]'
+                        }`}
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+
+              <button
+                type="button"
+                onClick={() =>
+                  setAutoReactRules((prev) => [
+                    ...prev,
+                    { id: `react-${Date.now()}`, keyword: '', emoji: '👍', enabled: true },
+                  ])
+                }
+                className="px-3.5 py-1.5 rounded-full wa-pill-secondary text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add keyword reaction rule</span>
+              </button>
             </div>
           </section>
         </div>
